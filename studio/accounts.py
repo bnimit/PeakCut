@@ -286,7 +286,66 @@ def get(aid):
 
 def list_accounts() -> list:
     return [{"id": a["id"], "platform": a["platform"], "label": PLATFORM_NAMES[a["platform"]], "name": a["name"],
-             "added": a["added"], "detail": a.get("detail", "")} for a in _all()]
+             "added": a["added"], "detail": a.get("detail", ""), "limits": limits(a["id"])} for a in _all()]
+
+
+# ------------------------------------------------------------------ how fast anything may be posted to one account
+# These two belong to the account, not to whoever is posting to it. A platform counts uploads per channel: YouTube
+# answers "the user has exceeded the number of videos they may upload" about the channel, never about the creator
+# whose clip it was. Read from each creator instead, as they used to be, they were not limits on the channel at
+# all but one allowance per creator: on 22 November three creators, every one inside its own cap, put 33 videos on
+# one channel in a day, and later in the week uploads started coming back refused.
+LIMIT_DEFAULTS = {"post_gap_min": 150, "daily_cap": 6}
+# 150 minutes and six a day fills a waking day: 9:00, 11:30, 14:00, 16:30, 19:00, 21:30. The outer values are
+# what a person is allowed to set by hand, not a promise that 50 a day is safe.
+LIMIT_RANGE = {"post_gap_min": (5, 1440), "daily_cap": (1, 50)}
+# Which way round "strictest" runs, which is not the same way for the two of them: fewer posts a day is the
+# more careful cap, but a longer wait is the more careful gap. Taking the smaller of both, as this first did,
+# would have read as cautious while quietly handing a shared channel the shortest gap anyone had asked for.
+LIMIT_STRICTEST = {"post_gap_min": max, "daily_cap": min}
+
+
+def limits(aid) -> dict:
+    """The gap between posts and the most posts a day for one account.
+
+    An account that has had them set keeps what was set. One that has not falls back to the strictest setting
+    among the creators that post to it, so a channel set up before these moved here keeps the pace it had, and
+    to the defaults when no creator claims it. Strictest, because the cost of being wrong is one-sided: too
+    slow only delays a clip, while too fast gets videos refused or left unwatchable in processing.
+    """
+    from . import creators                      # here, not at the top: creators reads accounts as well
+    acc = get(aid) or {}
+    mine = acc.get("limits") or {}
+    claimed = [c for c in creators.all_creators() if aid in (c.get("accounts") or [])]
+    out = {}
+    for k, default in LIMIT_DEFAULTS.items():
+        lo, hi = LIMIT_RANGE[k]
+        if mine.get(k) is not None:
+            v = mine[k]
+        elif claimed:
+            v = LIMIT_STRICTEST[k](c.get(k, default) for c in claimed)
+        else:
+            v = default
+        try:
+            out[k] = max(lo, min(hi, int(float(v))))
+        except (TypeError, ValueError):
+            out[k] = default
+    return out
+
+
+def save_limits(aid, patch: dict) -> dict:
+    """Set either limit on one account. Anything left out keeps whatever it had."""
+    with _lock:
+        acc = get(aid)
+        if not acc:
+            raise KeyError(aid)
+        kept = dict(acc.get("limits") or {})
+        for k, (lo, hi) in LIMIT_RANGE.items():
+            if patch.get(k) is not None:
+                kept[k] = max(lo, min(hi, int(float(patch[k]))))
+        acc["limits"] = kept
+        _put(acc)
+    return limits(aid)
 
 
 def _put(acc):

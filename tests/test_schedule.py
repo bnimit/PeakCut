@@ -166,17 +166,41 @@ def books(times, now):
     posting.time.time = lambda: now
 
 
+def account(limits=None):
+    """Pretend the Gaming Clips account is connected, with or without limits of its own set."""
+    a = {"id": ACC, "name": "Gaming Clips", "platform": "youtube"}
+    if limits is not None:
+        a["limits"] = limits
+    _accounts.get = lambda aid: a if aid == ACC else dict(a, id=aid)
+    return a
+
+
+def creator_rows(rows):
+    """Pretend these are the only creators, so the fallback has something to be strictest among."""
+    _creators.all_creators = lambda: rows
+    by = {c["id"]: c for c in rows}
+    _creators.get = lambda cid: by.get(cid)
+
+
+def a_creator(cid, cap, gap, posts_to=(ACC,)):
+    return dict(_creators.DEFAULTS, id=cid, name=cid, accounts=list(posts_to),
+                daily_cap=cap, post_gap_min=gap)
+
+
+# Nothing set anywhere, so the account falls back to the defaults: that is what CAP and GAP are here.
+account(None)
+creator_rows([])
 books([], at("10:00"))
-check("an empty day has all its posts left", posting.room_today(ACC, None), CAP)
+check("an empty day has all its posts left", posting.room_today(ACC), CAP)
 books(full_day[:4], at("17:00"))
-check("a part-used day has the rest left", posting.room_today(ACC, None), 2)
+check("a part-used day has the rest left", posting.room_today(ACC), 2)
 books(full_day, at("21:45"))
-check("a full day has none left", posting.room_today(ACC, None), 0)
+check("a full day has none left", posting.room_today(ACC), 0)
 books(full_day, at("21:45"))
-check("another account's day is its own", posting.room_today("yt_other", None), CAP)
+check("another account's day is its own", posting.room_today("yt_other"), CAP)
 # Yesterday's posts are yesterday's: a full day must not hold tomorrow up.
 books([at(h, "2026-11-21") for h in ("09:00", "11:30", "14:00", "16:30", "19:00", "21:30")], at("10:00"))
-check("yesterday's posts do not count against today", posting.room_today(ACC, None), CAP)
+check("yesterday's posts do not count against today", posting.room_today(ACC), CAP)
 
 
 def post_now(times, now):
@@ -205,6 +229,64 @@ check("ten 'post now' in a row still put only the cap on the first day",
       sum(1 for t in asked if posting._slot_day(t) == posting._slot_day(asked[0])), CAP)
 check("the rest of them are spread over later days", len({posting._slot_day(t) for t in asked}) > 1, True)
 check("none of the ten is lost", len(asked), 10)
+
+
+# ---- the gap and the cap belong to the account, not to each creator
+# YouTube counts uploads per channel. The two settings used to be read from whichever creator was posting,
+# so a channel shared by three creators got three separate caps and none of them was a cap on the channel:
+# on 22 November three creators, each well inside its own, put 33 videos on one channel in a day. They are
+# now read from the account every time, whoever is posting, and a creator cannot raise them by being asked.
+
+
+greedy, careful = a_creator("greedy", 30, 30), a_creator("careful", 6, 150)
+
+account(None)
+creator_rows([greedy, careful])
+check("an account with no limits of its own takes the strictest cap of the creators posting to it",
+      _accounts.limits(ACC)["daily_cap"], 6)
+check("and their strictest gap, so old settings still hold after the move",
+      _accounts.limits(ACC)["post_gap_min"], 150)
+
+account({"daily_cap": 4, "post_gap_min": 200})
+check("an account with its own cap set uses that instead", _accounts.limits(ACC)["daily_cap"], 4)
+check("the account's own gap wins too", _accounts.limits(ACC)["post_gap_min"], 200)
+
+account(None)
+creator_rows([a_creator("greedy", 30, 30, posts_to=())])
+check("a creator that does not post to the account cannot raise its limit",
+      _accounts.limits(ACC)["daily_cap"], CAP)
+
+account({"daily_cap": 99, "post_gap_min": 1})
+check("a cap too high to be safe is brought back into range", _accounts.limits(ACC)["daily_cap"] <= 50, True)
+check("a gap too short to be safe is brought back into range", _accounts.limits(ACC)["post_gap_min"] >= 5, True)
+
+# What the settings are for: a greedy creator asking for slots on a careful account gets the account's.
+posting._save = lambda: None
+posting._mirror = lambda _p: None
+_ctx.uid = lambda: "u_local"
+account({"daily_cap": CAP, "post_gap_min": GAP})
+creator_rows([greedy])
+books([], at("09:00"))
+out = [posting.enqueue({"id": "jg", "creator": "greedy"}, {"id": "g%02d" % i, "title": "T"}, [ACC])[0]["due_at"]
+       for i in range(10)]
+check("a creator set to 30 a day still only gets the account's six on the first day",
+      sum(1 for t in out if posting._slot_day(t) == posting._slot_day(out[0])), CAP)
+check("the wait between them is the account's gap, not the creator's shorter one",
+      round((out[1] - out[0]) / 60), GAP)
+
+# The 22 November shape: two creators taking turns on one channel. They share its day; they do not get one each.
+account(None)
+creator_rows([careful, greedy])
+books([], at("09:00"))
+mixed = [posting.enqueue({"id": "j" + ("careful" if i % 2 else "greedy"),
+                          "creator": "careful" if i % 2 else "greedy"},
+                         {"id": "m%02d" % i, "title": "T"}, [ACC])[0]["due_at"]
+         for i in range(12)]
+check("two creators sharing one account share its day rather than getting one each",
+      sum(1 for t in mixed if posting._slot_day(t) == posting._slot_day(mixed[0])), CAP)
+check("none of the twelve is lost, they just go on later days", len(mixed), 12)
+check("'post now' is held by the account's cap as well, not the asking creator's",
+      posting.room_today(ACC), 0)
 
 print("ALL PASSED" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

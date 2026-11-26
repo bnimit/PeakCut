@@ -1471,6 +1471,18 @@ def list_accounts():
     return accounts.list_accounts()
 
 
+@app.put("/api/accounts/{aid}/limits")
+def save_account_limits(aid: str, body: dict = Body(...)):
+    """How often anything may be posted to this one account, whichever creator's clip it is."""
+    try:
+        lim = accounts.save_limits(aid, body)
+    except KeyError:
+        raise HTTPException(404, "No such account")
+    except (TypeError, ValueError):
+        raise HTTPException(400, "The gap and the daily limit both have to be whole numbers.")
+    return lim         # saving the account bumps the page's counter already
+
+
 @app.delete("/api/accounts/{aid}")
 def remove_account(aid: str):
     accounts.remove(aid)

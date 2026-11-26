@@ -104,16 +104,15 @@ def _on_day(account_id, when) -> int:
                and _slot_day(p.get("posted_at") or p["due_at"]) == _slot_day(when))
 
 
-def room_today(account_id, creator=None) -> int:
+def room_today(account_id) -> int:
     """How many more posts can still go to this account today. Zero means the day is full.
 
     YouTube keeps its own limit on how many videos an account may put up in a day, and it does not tell
     us what the limit is or how close we are: all that comes back is "the user has exceeded the number of
-    videos they may upload", and only after the whole video has been sent. Staying inside the creator's
-    own daily cap is what keeps us well under theirs, so the cap has to hold for every way of posting.
+    videos they may upload", and only after the whole video has been sent. The account's own daily cap is
+    what keeps us well under theirs, so it has to hold for every way of posting and every creator.
     """
-    cap = (creators.get(creator) or creators.DEFAULTS)["daily_cap"] if creator else creators.DEFAULTS["daily_cap"]
-    return max(0, cap - _on_day(account_id, time.time()))
+    return max(0, accounts.limits(account_id)["daily_cap"] - _on_day(account_id, time.time()))
 
 
 def _next_slot(account_id, gap_min, cap):
@@ -142,7 +141,6 @@ def _next_slot(account_id, gap_min, cap):
 
 
 def enqueue(job, clip, account_ids, now=False) -> list:
-    c = creators.get(job["creator"]) or creators.DEFAULTS
     made = []
     with _lock:
         for aid in account_ids:
@@ -152,12 +150,16 @@ def enqueue(job, clip, account_ids, now=False) -> list:
             if any(p["job"] == job["id"] and p["clip"] == clip["id"] and p["account"] == aid
                    and p["status"] in OPEN + ("posted",) for p in _mine()):
                 continue  # never post the same clip to the same account twice
+            # The pace is the account's, not the creator's: whoever's clip this is, it goes to one channel,
+            # and the channel is what the platform counts. Asked for by a creator in a hurry, it still waits
+            # its turn behind everyone else's posts to the same account.
+            lim = accounts.limits(aid)
             # "Post now" skips the wait, never the day's cap. A run of them once put twelve videos up in a
             # day, eight of them inside one hour: YouTube refused seven outright for going over its own
             # daily limit and left three more sitting in processing for a day, watchable by nobody. With
             # the day already full it waits for the next free slot, the same as any other post.
-            send_now = now and room_today(aid, job["creator"])
-            due = time.time() if send_now else _next_slot(aid, c["post_gap_min"], c["daily_cap"])
+            send_now = now and room_today(aid)
+            due = time.time() if send_now else _next_slot(aid, lim["post_gap_min"], lim["daily_cap"])
             p = {"id": secrets.token_hex(8), "user": ctx.uid(), "job": job["id"], "clip": clip["id"], "creator": job["creator"],
                  "account": aid, "account_name": acc["name"], "platform": acc["platform"], "status": "scheduled",
                  "due_at": due, "created": time.time(), "title": clip.get("title") or clip.get("hook") or "Clip",

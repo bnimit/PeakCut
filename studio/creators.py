@@ -22,10 +22,15 @@ DEFAULTS = {"name": "", "channel": "", "style": "bounce", "layout": "blur", "cap
             # would be, whatever you want asked for. Empty means no line and nothing added to the picture.
             "end_card": "",
             "trigger_words": "clip that, clip it",
+            # post_gap_min and daily_cap are no longer read from here when a clip is queued: how often anything
+            # may be posted belongs to the account (accounts.limits), because a channel shared by several
+            # creators has one limit and the platform counts the channel, not the creator. They are kept so a
+            # creator set up before the move still says what pace it was asked for: an account that has had no
+            # limit set of its own falls back to the strictest of them. Nothing is lost by leaving them here.
             # 150 minutes apart and six a day fills a waking day: 9:00, 11:30, 14:00, 16:30, 19:00, 21:30. At the
             # old 45 minutes the whole day's posts went out before lunch and then nothing for twenty hours, so
             # they competed with each other for the same spot in people's feeds instead of catching the morning,
-            # the afternoon and the evening. A creator that was set up before this keeps whatever is in its file.
+            # the afternoon and the evening.
             "autopost": False, "accounts": [], "post_min_score": 75, "post_gap_min": 150, "daily_cap": 6,
             # A clip is somebody else's work, so the post says whose by default. {source} becomes the name of
             # whoever uploaded the video it came from; a recording or a file you uploaded has no such name, and
