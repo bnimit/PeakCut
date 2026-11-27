@@ -216,19 +216,26 @@ def post_now(times, now):
 
 
 check("post now on a day with room goes straight out", when(post_now(full_day[:3], at("17:00"))), DAY + " 17:00")
-check("post now on a full day waits for the next morning instead",
-      when(post_now(full_day, at("21:45"))), "2026-11-23 09:00")
-check("post now on a full day is still queued, not thrown away",
-      post_now(full_day, at("21:45")) > 0, True)
-# The whole point: however many times it is asked, the day cannot go over its cap. Each one is left on the
-# books, the way a real run of them would be, so every new ask sees the ones before it.
+check("post now on a full day goes out now as well, the cap does not hold it",
+      when(post_now(full_day, at("21:45"))), DAY + " 21:45")
+check("post now is queued, never thrown away", post_now(full_day, at("21:45")) > 0, True)
+# The whole point: however many times it is asked, uploads never bunch up. Each one is left on the books,
+# the way a real run of them would be, so every new ask sees the ones before it. They all go out today,
+# which is what was asked for; what they cannot do is land on top of each other.
 books([], at("09:00"))
 asked = [posting.enqueue({"id": "j1", "creator": "c1"}, {"id": "clip%02d" % i, "title": "T"}, [ACC], now=True)[0]["due_at"]
          for i in range(10)]
-check("ten 'post now' in a row still put only the cap on the first day",
-      sum(1 for t in asked if posting._slot_day(t) == posting._slot_day(asked[0])), CAP)
-check("the rest of them are spread over later days", len({posting._slot_day(t) for t in asked}) > 1, True)
 check("none of the ten is lost", len(asked), 10)
+check("ten 'post now' in a row all still go out the same day",
+      len({posting._slot_day(t) for t in asked}), 1)
+check("they come out in the order they were asked for", asked, sorted(asked))
+check("no two of them land closer together than the breath between posts",
+      min(b - a for a, b in zip(asked, asked[1:])) >= posting.BURST_GAP_MIN * 60, True)
+check("and no hour of them ever holds more than the burst allows",
+      max(sum(1 for s in asked if t <= s < t + posting.BURST_WINDOW_MIN * 60) for t in asked),
+      posting.BURST_MAX)
+check("ten of them are done inside a couple of hours, not pushed into next week",
+      (asked[-1] - asked[0]) < 3 * 3600, True)
 
 
 # ---- the gap and the cap belong to the account, not to each creator
@@ -285,8 +292,51 @@ mixed = [posting.enqueue({"id": "j" + ("careful" if i % 2 else "greedy"),
 check("two creators sharing one account share its day rather than getting one each",
       sum(1 for t in mixed if posting._slot_day(t) == posting._slot_day(mixed[0])), CAP)
 check("none of the twelve is lost, they just go on later days", len(mixed), 12)
-check("'post now' is held by the account's cap as well, not the asking creator's",
+check("the cap counts the account's day, not the asking creator's",
       posting.room_today(ACC), 0)
+
+
+# ---- "post now" posts now
+# It used to fall back to the next free slot once the day's cap was used up, so pressing Post now in the
+# evening booked the clip for the following afternoon. That was built on a wrong reading of why YouTube
+# refuses uploads. The records: on 19 November ten went up between 12:35 and 12:43 and all were accepted,
+# seven more between 13:14 and 13:18 were all refused, and three days later 33 went up across one day and
+# were fine. A run close together is the problem; the day's total is not. So the cap spaces a queue out
+# and nothing more, and what holds Post now is the run, for minutes rather than until tomorrow.
+def now_due(times, now):
+    """Press Post now with these already on the books, and say when the clip actually goes out."""
+    books(times, now)
+    return posting.enqueue({"id": "jnow", "creator": "careful"},
+                           {"id": "n" + str(int(now)), "title": "T"}, [ACC], now=True)[0]["due_at"]
+
+
+account({"daily_cap": CAP, "post_gap_min": GAP})
+creator_rows([careful])
+
+late = at("23:00")
+check("'post now' goes out now even though the day's six are already used", now_due(full_day, late), late)
+check("and it does not wait for the morning either", when(now_due(full_day, late)), DAY + " 23:00")
+check("the day being full is still true, it just no longer holds Post now back",
+      (books(full_day, late), posting.room_today(ACC))[1], 0)
+
+check("a post right before it pushes it on by a couple of minutes",
+      round((now_due([at("12:00")], at("12:01")) - at("12:01")) / 60), 1)
+check("with nothing recent it goes straight out", now_due([at("09:00")], at("12:00")), at("12:00"))
+
+# Six inside ten minutes is the shape that was refused. The seventh waits for the first to fall out of
+# the hour, which is a wait of minutes on the same day, not a booking for tomorrow.
+rush = [at(h) for h in ("22:00", "22:02", "22:04", "22:06", "22:08", "22:10")]
+seventh = now_due(rush, at("22:11"))
+check("the seventh in an hour waits for the hour to clear", when(seventh), DAY + " 23:00")
+check("that wait is under an hour", seventh - at("22:11") < 3600, True)
+check("and it is still the same day", posting._slot_day(seventh), posting._slot_day(at("22:11")))
+
+# A clip merely added to the queue is unchanged: it still takes the next proper slot.
+account({"daily_cap": CAP, "post_gap_min": GAP})
+books(full_day, at("21:35"))
+queued = posting.enqueue({"id": "jq", "creator": "careful"}, {"id": "q1", "title": "T"}, [ACC])[0]["due_at"]
+check("a post only added to the queue still respects the cap and waits for the morning",
+      when(queued), "2026-11-23 09:00")
 
 print("ALL PASSED" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

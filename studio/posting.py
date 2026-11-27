@@ -105,14 +105,62 @@ def _on_day(account_id, when) -> int:
 
 
 def room_today(account_id) -> int:
-    """How many more posts can still go to this account today. Zero means the day is full.
+    """How many more posts the queue will put on this account today. Zero means the day is full.
 
-    YouTube keeps its own limit on how many videos an account may put up in a day, and it does not tell
-    us what the limit is or how close we are: all that comes back is "the user has exceeded the number of
-    videos they may upload", and only after the whole video has been sent. The account's own daily cap is
-    what keeps us well under theirs, so it has to hold for every way of posting and every creator.
+    This is how a queue is spread out, so that a week of clips goes out at a steady few a day instead of
+    all at once. It is not what keeps YouTube happy, and it does not hold back a post a person has asked
+    for by hand: see burst_wait for the thing that actually gets refused.
+
+    Nothing calls this any more now that "post now" no longer asks it for permission; _next_slot counts
+    the day itself. It is kept because "how many more go out today" is a fair thing to want to know.
     """
     return max(0, accounts.limits(account_id)["daily_cap"] - _on_day(account_id, time.time()))
+
+
+# ------------------------------------------------------------------ how fast a run of posts may go out
+# What YouTube refuses is a burst, not a day's worth, and the records say so plainly. On 19 November ten
+# videos went up between 12:35 and 12:43 and every one was accepted; seven more between 13:14 and 13:18
+# all came back "The user has exceeded the number of videos they may upload". Three days later 33 videos
+# went up across one day, 06:15 to 23:38, and 33 of 35 were accepted. So the day's total was never the
+# thing being counted: seventeen inside three quarters of an hour was.
+#
+# An earlier note here blamed the daily limit and had the date and the counts wrong. It was written from
+# memory rather than from the records, and the behaviour built on it made "post now" wait until the next
+# day whenever the day's cap was used up, which is not what a person pressing it is asking for.
+BURST_WINDOW_MIN = 60     # the stretch YouTube seems to count over
+BURST_MAX = 6             # how many may go out inside it; ten in eight minutes was refused, so stay well under
+BURST_GAP_MIN = 2         # and never two in the same breath
+
+
+def _slots_used(account_id, upto):
+    """When this account's posts went out, or are due to, oldest first, up to the moment `upto`."""
+    return sorted((p.get("posted_at") or p["due_at"]) for p in _mine()
+                  if p["account"] == account_id and p["status"] in OPEN + ("posted",)
+                  and (p.get("posted_at") or p["due_at"]) <= upto)
+
+
+def burst_wait(account_id, t=None) -> float:
+    """The earliest moment a post may go out without bunching up. Usually right now.
+
+    Two things can hold it: a couple of minutes after the one before, and a limit on how many may go
+    out within the hour. Both are about the rush rather than the day, so what comes back is now, or a
+    wait of minutes. It never defers to tomorrow.
+    """
+    t = time.time() if t is None else t
+    # Each turn of this moves t forward to the next moment that might do, and a run of posts asked for one
+    # after another needs one turn each. The count is only here so a surprise cannot spin for ever.
+    for _ in range(500):
+        window = [s for s in _slots_used(account_id, t) if s > t - BURST_WINDOW_MIN * 60]
+        waits = []
+        if window:
+            waits.append(window[-1] + BURST_GAP_MIN * 60)          # a breath after the last one
+        if len(window) >= BURST_MAX:
+            waits.append(window[-BURST_MAX] + BURST_WINDOW_MIN * 60)  # until the oldest falls out of the hour
+        nxt = max([w for w in waits if w > t], default=t)
+        if nxt <= t:
+            return t
+        t = nxt
+    return t
 
 
 def _next_slot(account_id, gap_min, cap):
@@ -154,12 +202,11 @@ def enqueue(job, clip, account_ids, now=False) -> list:
             # and the channel is what the platform counts. Asked for by a creator in a hurry, it still waits
             # its turn behind everyone else's posts to the same account.
             lim = accounts.limits(aid)
-            # "Post now" skips the wait, never the day's cap. A run of them once put twelve videos up in a
-            # day, eight of them inside one hour: YouTube refused seven outright for going over its own
-            # daily limit and left three more sitting in processing for a day, watchable by nobody. With
-            # the day already full it waits for the next free slot, the same as any other post.
-            send_now = now and room_today(aid)
-            due = time.time() if send_now else _next_slot(aid, lim["post_gap_min"], lim["daily_cap"])
+            # "Post now" means now. The day's cap is how a queue is spread out; it is not a veto on a post
+            # somebody has asked for by hand, and answering "scheduled for Sunday evening" to a press of
+            # Post now is not an answer to what was asked. What YouTube does refuse is a run of uploads
+            # close together, so that is what still holds, and it holds for minutes, never until tomorrow.
+            due = burst_wait(aid) if now else _next_slot(aid, lim["post_gap_min"], lim["daily_cap"])
             p = {"id": secrets.token_hex(8), "user": ctx.uid(), "job": job["id"], "clip": clip["id"], "creator": job["creator"],
                  "account": aid, "account_name": acc["name"], "platform": acc["platform"], "status": "scheduled",
                  "due_at": due, "created": time.time(), "title": clip.get("title") or clip.get("hook") or "Clip",

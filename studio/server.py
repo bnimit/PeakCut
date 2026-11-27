@@ -1643,8 +1643,9 @@ def add_posts(body: dict = Body(...)):
     made = posting.enqueue(job, clip, [str(a) for a in body.get("accounts", [])][:20], now=bool(body.get("now")))
     if not made:
         raise HTTPException(400, "Nothing was queued. Pick at least one account this clip has not already gone to.")
-    # Asked to go now, but an account that has used up its posts for today waits for its next free slot
-    # instead. The page says so, because "Posting now" would otherwise be untrue.
+    # Asked to go now, and it does, unless uploads have been going out close together: then it waits a
+    # couple of minutes so YouTube does not refuse it. The page says so, because "Posting now" would
+    # otherwise be untrue. The day's cap never lands a post here: it only spaces out a queue.
     waiting = [p for p in made if body.get("now") and p["due_at"] > time.time() + 60]
     return {"queued": len(made), "waiting": len(waiting),
             "next_at": min((p["due_at"] for p in waiting), default=None)}
