@@ -10,7 +10,7 @@ sys.path.insert(0, ".")
 from pathlib import Path
 
 # tools puts the ffmpeg the app will actually use on the PATH (PEAKCUT_FFMPEG_DIR), so this checks the same one
-from studio import config, render, tools
+from studio import config, render, templates, tools
 
 fails = []
 def check(n, got, want=True):
@@ -37,7 +37,9 @@ def encode_at(crf, name):
     wk.mkdir(exist_ok=True)                              # render_clip makes this short work folder itself
     config.CRF = crf
     try:
-        render._render_in(wk, src, out, "clip", 0, 2, "crop", 1920, ass)
+        # A plain clip: the classic look, no webcam box, no campaign logo or title written into the file.
+        render._render_in(wk, src, out, "clip", 0, 2, "crop", 1920, ass, templates.legacy("bounce", "crop"),
+                          None, "", None, {"emoji": []}, {}, {})
     finally:
         config.CRF = was
     return out / "clip.mp4"

@@ -69,7 +69,8 @@ check("a description the person wrote is posted as it is", posting._caption(dict
 
 with patch.object(render, "_render_in", return_value={"file": "a.mp4"}) as encode:
     render.render_clip(Path("x.mp4"), Path(os.environ["PEAKCUT_DATA"]) / "out", "a", {"start": 0, "end": 5, "title": "T", "description": "D text"}, [], 1920, 1080)
-    check("the title and description are written into the file as well", encode.call_args.kwargs["meta"]["description"] == "D text" and encode.call_args.kwargs["meta"]["title"] == "T")
+    check("the title and description are written into the file as well", (encode.call_args.kwargs.get("meta") or encode.call_args.args[-1])["description"] == "D text"
+          and (encode.call_args.kwargs.get("meta") or encode.call_args.args[-1])["title"] == "T")
 
 
 # ---- the closing line: the ask in the last couple of seconds, where the heading used to sit all along
@@ -131,8 +132,10 @@ with ctx.as_user(u.id):
 with patch.object(render, "_render_in", return_value={"file": "a.mp4"}) as encode:
     render.render_clip(Path("x.mp4"), Path(os.environ["PEAKCUT_DATA"]) / "out", "b",
                        {"start": 0, "end": 30, "hook": "WHY THIS BRIDGE?", "end_card": "@gamingclips"}, [], 1920, 1080)
+    # The renderer is handed several things; the captions are the one that is a block of text.
+    sent = next(x for x in encode.call_args.args if isinstance(x, str) and "[Events]" in x)
     check("the renderer puts the clip's closing line on the video",
-          len(hook_lines(encode.call_args.args[-1], "@gamingclips")) == 1, encode.call_args.args[-1])
+          len(hook_lines(sent, "@gamingclips")) == 1, sent)
 
 print("ALL PASSED" if not fails else f"{len(fails)} failed")
 import shutil  # noqa: E402

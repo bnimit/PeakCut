@@ -7,15 +7,17 @@ this machine was refused three times out of three on its new-style address and s
 on its old one, for the most harmless video on YouTube.
 
 PeakCut used to read that as YouTube refusing the whole server and stop trying YouTube links for ten minutes,
-which on such a connection meant for ever. It now moves to the old-style address and carries on, and only a
-refusal that happens there too is treated as a real refusal.
+which on such a connection meant for ever. The answer then was a switch that moved to the old-style address
+for good after the first refusal. It is now one of the routes PeakCut tries in turn before giving up, next to
+other player clients and any proxies: a refused route is set aside for a while and the next one is tried, so
+the old-style address is reached without a switch and without losing the link that prompted it.
 
-Nothing here goes out to the internet: the refusals are the messages YouTube sends, checked against our rules.
+Nothing here goes out to the internet: only the list of routes and our reading of YouTube's messages.
 
 Runs against the code directly, with its own empty data folder."""
 import os, sys, tempfile
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-ipv6-")
-os.environ["PEAKCUT_FORCE_IPV4"] = "0"          # the point here is that it learns, not that it is told
+os.environ["PEAKCUT_FORCE_IPV4"] = "0"          # the point here is that it is tried, not that it is told
 sys.path.insert(0, ".")
 from studio import media
 fails = []
@@ -31,50 +33,49 @@ OTHER = "ERROR: [youtube] abc: Video unavailable. This video is private."
 
 
 def fresh():
-    media._use_ipv4 = False
+    media._ROUTE_REFUSED.clear()
+    media._ROUTE_LAST = ""
     media._yt_refused_until = 0.0
 
 
-# ---- to start with, nothing is forced and nothing is paused
+def routes():
+    return dict(media._routes())
+
+
+# ---- the old-style address is one of the ways to try
 fresh()
-check("to start with, the machine's own choice of address is used", media.address_opts(), {})
+check("asking over the old-style address is one of the routes", "ipv4" in routes(), True)
+check("and it asks for any of this machine's old addresses, not a particular one",
+      routes()["ipv4"], {"source_address": "0.0.0.0"})
+check("the plain route is still tried first", list(routes())[0], "direct")
 check("to start with, YouTube is not paused", media.youtube_paused(), False)
 
-# ---- the first refusal moves to the old-style address instead of giving up
-fresh()
-check("the first refusal is not treated as YouTube refusing us", media.note_refusal(YT, BOT), False)
-check("it switched to the old-style address", media.address_opts(), {"source_address": "0.0.0.0"})
-check("and YouTube was not paused, so the next link is tried", media.youtube_paused(), False)
-
-# ---- a refusal on the old address too is a real refusal
-check("a second refusal, now on the old address, is real", media.note_refusal(YT, BOT), True)
-check("and YouTube is paused", media.youtube_paused(), True)
-
-# ---- an ordinary error is not a refusal and changes nothing
-fresh()
-check("a private video is not a refusal", media.note_refusal(YT, OTHER), False)
-check("and nothing was switched", media.address_opts(), {})
-check("and nothing was paused", media.youtube_paused(), False)
-
-# ---- a refusal from somewhere that is not YouTube is left alone
-fresh()
-check("a refusal on a Twitch link is not ours to act on",
-      media.note_refusal("https://www.twitch.tv/someone", BOT), False)
-check("and nothing was switched", media.address_opts(), {})
-
-# ---- told to use the old address from the start, the first refusal is already a real one
+# ---- told the line is refused the new way, it starts the old way instead of learning it again
 fresh()
 media.config.FORCE_IPV4 = True
 try:
-    check("when told to, the old-style address is used from the start",
-          media.address_opts(), {"source_address": "0.0.0.0"})
-    check("and then the first refusal is a real one", media.note_refusal(YT, BOT), True)
+    check("when told to, the old-style address is tried first", list(routes())[0], "ipv4")
+    check("and the plain route is still there to fall back on", "direct" in routes(), True)
 finally:
     media.config.FORCE_IPV4 = False
+check("with nothing set, the plain route leads again", list(routes())[0], "direct")
+
+# ---- a refused route is set aside, and the next one is tried rather than giving up on YouTube
 fresh()
+media._ROUTE_REFUSED["direct"] = media.time.time() + 600
+left = [n for n in routes() if media._ROUTE_REFUSED.get(n, 0) <= media.time.time()]
+check("a route YouTube refused is skipped", "direct" in left, False)
+check("the others are still tried, the old-style address among them", "ipv4" in left, True)
+check("and YouTube is not paused while a route is left to try", media.youtube_paused(), False)
+
+# ---- what counts as YouTube refusing us at all
+fresh()
+check("the bot check is YouTube refusing us", media.note_refusal(YT, BOT), True)
+check("a private video is not", media.note_refusal(YT, OTHER), False)
+check("a refusal on a Twitch link is not ours to act on",
+      media.note_refusal("https://www.twitch.tv/someone", BOT), False)
 
 # ---- the option reaches yt-dlp, which is the point of all this
-media._use_ipv4 = True
 opts = {}
 class Spy:
     def __init__(self, o):
@@ -82,7 +83,7 @@ class Spy:
 import types
 fake = types.ModuleType("yt_dlp"); fake.YoutubeDL = Spy
 sys.modules["yt_dlp"] = fake
-media._ydl({})
+media._ydl(routes()["ipv4"])
 check("the address is handed to yt-dlp", opts.get("source_address"), "0.0.0.0")
 check("and the usual options are still there", opts.get("noplaylist"), True)
 fresh()
