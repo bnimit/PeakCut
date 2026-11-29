@@ -335,6 +335,13 @@ def explain(e, about: str = "") -> str:
         return f"{service} is very busy right now. Try again in a minute, or pick another model."
     if status in ("401", "403") or "api key" in low or "api_key" in low or "unauthorized" in low or "permission" in low:
         return f"{service} refused the key. Paste a working key on the AI page."
+    # A message about one of the settings we send, rather than about the model. "`temperature` is deprecated
+    # for this model" was being read as the model being gone, and clipping stopped with "pick a newer model"
+    # while the model was working perfectly. The setting is what is old, not the model.
+    setting = next((s for s in ("temperature", "top_p", "top_k", "max_tokens", "stop_sequences") if s in low), "")
+    if setting and ("deprecated" in low or "not supported" in low or "unsupported" in low):
+        return (f"{service} no longer takes the \"{setting}\" setting on \"{name}\". PeakCut asks again without "
+                f"it, so this should pass on the next try; if it keeps happening, say so.")
     if "no longer available" in low or "deprecated" in low or "retired" in low or "discontinued" in low:
         return f"{service} has retired \"{name}\" (or it isn't available to new keys). Open the AI page, press Find models and pick a newer model."
     # Only a 404 that is about a model says the model is unknown. A 400 like "API key not found" or a stray
@@ -708,12 +715,27 @@ def _openai(model, prompt, schema, timeout=None, temperature=0.4, images=None):
     return _parse(data["choices"][0]["message"].get("content")), int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
 
 
+# Models that turned down "how adventurous to be" and must be asked without it. Newer Claude models answer
+# "`temperature` is deprecated for this model" to a 400, and the word "deprecated" in that answer used to be
+# read as the model itself being gone, so clipping stopped with "Claude has retired this model: pick a newer
+# one" when nothing was wrong with the model at all. Asked again without the setting, the same model answers
+# perfectly. Remembered for as long as the app runs, so only the first clip of the day pays for the extra ask.
+_no_temperature: set = set()
+
+
 def _anthropic(model, prompt, schema, timeout=None, temperature=0.4, images=None):
     content = [{"type": "image", "source": {"type": "base64", "media_type": typ, "data": base64.b64encode(raw).decode()}}
                for raw, typ in (images or [])] + [{"type": "text", "text": _wrapped(prompt, schema)}]
-    body = {"model": model, "max_tokens": 8192, "temperature": temperature, "messages": [{"role": "user", "content": content}]}
-    r = httpx.post(f"{base_url()}/messages", json=body, timeout=timeout or 180,
-                   headers={"x-api-key": key(), "anthropic-version": "2023-06-01"})
+    body = {"model": model, "max_tokens": 8192, "messages": [{"role": "user", "content": content}]}
+    if model not in _no_temperature:
+        body["temperature"] = temperature
+    head = {"x-api-key": key(), "anthropic-version": "2023-06-01"}
+    r = httpx.post(f"{base_url()}/messages", json=body, timeout=timeout or 180, headers=head)
+    if r.status_code == 400 and "temperature" in r.text and "messages" in body:
+        # This model does not take the setting. Remember that and ask again without it, rather than failing.
+        _no_temperature.add(model)
+        body.pop("temperature", None)
+        r = httpx.post(f"{base_url()}/messages", json=body, timeout=timeout or 180, headers=head)
     if r.status_code != 200:
         _fail(r, model)
     data = r.json()

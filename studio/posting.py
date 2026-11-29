@@ -615,6 +615,25 @@ def _stats():
         time.sleep(1800)
 
 
+def renamed(jid, cid, title: str):
+    """A clip was given a new title: show it on the clip's rows in the schedule too.
+
+    Only the ones still waiting. A post that has gone up, or is being sent right now, keeps the title it went
+    up with, which is what is on YouTube: changing it here would make the schedule tell a lie about a video.
+    """
+    changed = []
+    with _lock:
+        for p in _posts:
+            if p["job"] == jid and p["clip"] == cid and p["status"] == "scheduled":
+                p["title"] = title or p["title"]
+                changed.append(p)
+        if changed:
+            _save()
+    for p in changed:
+        _mirror(p)
+    return len(changed)
+
+
 def cancel(pid):
     with _lock:
         p = next((p for p in _mine() if p["id"] == pid), None)

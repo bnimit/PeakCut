@@ -473,6 +473,12 @@ def update_text(jid, cid, changes: dict):
     f = Path(job["dir"]) / "clips" / f"{cid}.json"
     if f.parent.is_dir():
         f.write_text(json.dumps({k: clip.get(k) for k in ("title", "description", "hashtags", "hook", "start", "end", "score")}, indent=1), encoding="utf-8")
+    if "title" in changes:
+        # A clip already waiting in the queue keeps its own copy of the title, only for the schedule to show.
+        # What actually goes up is read from the clip when it is sent, so renaming a clip used to leave the
+        # schedule showing one title and YouTube getting another. Now the waiting rows are told as well.
+        from . import posting      # here, not at the top: posting reads this module
+        posting.renamed(jid, cid, clip["title"])
     return clip
 
 
