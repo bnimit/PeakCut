@@ -67,7 +67,10 @@ Rules:
   is thrown away, so mark it true whenever you are not sure the clip would be safe to post.
 - Skip weak moments. Fewer strong clips beat many weak ones. Return [] if nothing is worth clipping.
 - score: 0-100, how likely a stranger keeps watching. Be honest; most clips are 50-80.
-- hook: at most 5 words, ALL CAPS, shown as big text over the start of the video.
+- hook: the big text shown over the start of the video, at most 5 words: one complete sentence, starting with a
+  capital letter, never ALL CAPS: a shouted heading is turned into a sentence before it goes on the video anyway,
+  so asking for capitals here only wasted the asking. An emoji is optional and goes at the end, at most one, and
+  only when it really adds something. Never add one just to have one; most headings have none.
 {hook}
 - title: at most 70 characters, for the post.
 - description: one or two sentences.
@@ -107,17 +110,17 @@ Never put links, @handles, phone numbers, or "visit / buy / subscribe" calls in 
 HOOK_RULE = """- The hook sets up what the clip pays off, and never pays it off itself. Showing the answer is the
   clip's one job, so a hook that has already given it away leaves nobody a reason to keep watching. Name the
   problem, the thing, or what is at stake, and stop there.
-- Handing the outcome over is the usual mistake, so check for it before you settle. "THE BRIDGE COLLAPSES"
-  tells a viewer the one thing they would have stayed for; "WHY THIS BRIDGE?" is the same clip and does not.
+- Handing the outcome over is the usual mistake, so check for it before you settle. "The bridge collapses"
+  tells a viewer the one thing they would have stayed for; "Why this bridge?" is the same clip and does not.
   Ask whether someone who read the hook would still need to watch it. If not, write it again.
 - A question is one way to hold the answer back, not the way, and it is the one everybody reaches for first.
   These all hold it back just as well, so pick the one that suits the clip: the moment before it happens
-  ("BEFORE YOU CROSS THIS BRIDGE"), the thing named flatly ("THE BRIDGE NOBODY CHECKS"), a warning
-  ("DON'T CROSS HERE"), the problem stated straight ("THIS BRIDGE KEEPS KILLING PEOPLE"), or a question
-  ("WHY THIS BRIDGE?"). Reach for a question only when it beats all four, not out of habit.
+  ("Before you cross this bridge"), the thing named flatly ("The bridge nobody checks"), a warning
+  ("Don't cross here"), the problem stated straight ("This bridge keeps killing people"), or a question
+  ("Why this bridge?"). Reach for a question only when it beats all four, not out of habit.
 - Keep whatever is concrete. A number, a price or a named thing beats a tidy phrase with nothing in it:
-  "THE SAFE BEHIND THE BAR" is better than "FREE MONEY SOMEWHERE", and "FLIPPED YOUR CAR? DO THIS" is
-  better than "A DRIVING PROBLEM". Leave the number out only when the number is itself the payoff."""
+  "The safe behind the bar" is better than "Free money somewhere", and "Flipped your car? Do this" is
+  better than "A driving problem". Leave the number out only when the number is itself the payoff."""
 
 
 ARABIC_SCRIPT = re.compile(r"[؀-ۿ]")

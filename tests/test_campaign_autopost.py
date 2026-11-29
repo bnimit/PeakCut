@@ -3,6 +3,11 @@ the first as soon as it's made and the rest spaced by its gap, at most so many a
 with no streamer and for a streamer's video alike, and nothing is posted (the queue is only filled)."""
 import os, sys, tempfile, time
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-ap-"); os.environ["DATABASE_URL"] = ""
+# Clips also wait for the hours the viewers are awake, which is a separate rule and is checked on its own at the
+# end of this file. Here the day is set to run all day, so that "as soon as it's made" means that whatever time
+# of day the test is run at: pinned to the usual nine to ten, this file passed in the afternoon and failed in
+# the evening, because the evening's clips were rightly being held for the morning.
+os.environ.update(PEAKCUT_POST_TZ="", PEAKCUT_POST_START="0", PEAKCUT_POST_END="24")
 sys.path.insert(0, ".")
 from pathlib import Path   # noqa: E402
 from studio import accounts, auth, creators, ctx, db, jobs, posting   # noqa: E402
@@ -64,6 +69,16 @@ with ctx.as_user(u.id):
 
     creators.lib_edit(e["key"], {"autopost": {"on": True, "accounts": []}})
     check("auto-post can't be on without an account", creators.campaign(None, e["key"])["autopost"]["on"] is False)
+
+    # The other rule: a campaign's clips still wait for the hours the viewers are awake. A campaign asking for no
+    # gap is saying "don't space them out", not "post at four in the morning into an empty feed".
+    posting.DAY_START, posting.DAY_END = 9, 22
+    try:
+        t = posting._next_slot("acc_none", 0, 10)
+        hour = posting._there(t).hour
+        check("even with no gap, a clip waits for the hours people are awake", 9 <= hour < 22, f"{hour}:00")
+    finally:
+        posting.DAY_START, posting.DAY_END = 0, 24
 
 print("ALL PASSED" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

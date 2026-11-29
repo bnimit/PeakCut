@@ -215,26 +215,29 @@ check("no placeholder is left unfilled in the plain rules, at any clip length",
       [n for n in (0, 15) if "{" in brain._rules(n, n + 60, "x")], [])
 
 # A rule that shows a six word hook is teaching the AI to break the five word limit two lines above it.
-examples = re.findall(r'"([^"]+)"', brain.HOOK_RULE)
-shouty = [e for e in examples if e.upper() == e and any(c.isalpha() for c in e)]
-check("the rule shows some example hooks", len(shouty) >= 6, True)
+# The examples are written the way a heading really goes on the video: a sentence, not shouted. They used to be
+# in capitals, which was asking for something the heading cleaner undoes a moment later.
+shown = [e for e in re.findall(r'"([^"]+)"', brain.HOOK_RULE) if any(c.isalpha() for c in e)]
+check("the rule shows some example hooks", len(shown) >= 6, True)
 check("every example hook obeys the five word limit the rules set",
-      [e for e in shouty if len(e.split()) > 5], [])
+      [e for e in shown if len(e.split()) > 5], [])
+check("no example is shouted, which the rules now ask them not to be",
+      [e for e in shown if e.upper() == e], [])
 # Given the real hooks as examples, the AI handed them straight back instead of learning the shape, so the
 # examples must not be any clip we have actually posted.
 check("no example is lifted from a clip of ours",
-      [e for e in shouty if e in ("THE BANK CASH EXPLODES", "PLANE CRASHES, FREE $1,000",
-                                  "YOU LOSE THE GUN FOREVER", "$4,000 FROM ONE DIVE",
-                                  "WHY BANK CASH EXPLODES", "WHAT THE PLANE CRASH LEAVES")], [])
+      [e for e in shown if e.upper() in ("THE BANK CASH EXPLODES", "PLANE CRASHES, FREE $1,000",
+                                         "YOU LOSE THE GUN FOREVER", "$4,000 FROM ONE DIVE",
+                                         "WHY BANK CASH EXPLODES", "WHAT THE PLANE CRASH LEAVES")], [])
 
 # The rule used to ask for "the question the clip answers" and got a question mark on nine hooks in ten.
 # A rule whose own examples are nearly all questions would teach that back, whatever the words around them say.
-asking = [e for e in shouty if e.rstrip().endswith("?")]
-check("the examples are mostly not questions", len(asking) * 2 <= len(shouty), True)
+asking = [e for e in shown if e.rstrip().endswith("?")]
+check("the examples are mostly not questions", len(asking) * 2 <= len(shown), True)
 check("the examples show the other shapes a hook can take",
-      all(any(e.startswith(w) for e in shouty) for w in ("BEFORE ", "DON'T ", "THE ")), True)
+      all(any(e.upper().startswith(w) for e in shown) for w in ("BEFORE ", "DON'T ", "THE ")), True)
 check("a good hook that is not a question is shown as good",
-      "THE BRIDGE NOBODY CHECKS" in brain.HOOK_RULE, True)
+      "The bridge nobody checks" in brain.HOOK_RULE, True)
 
 print("ALL PASSED" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

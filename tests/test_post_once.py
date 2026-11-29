@@ -75,7 +75,9 @@ posting.creators.log = lambda *a, **k: None
 # ---- the ordinary case
 p = reset()
 posting._post(p)
-check("a good upload is marked posted", p["status"], "posted")
+# "posting", not "posted": the file is up but YouTube still has to process it, and until it has, nobody can
+# watch the link. Something else in the queue turns it into "posted" once YouTube says it is ready.
+check("a good upload is marked as up", p["status"], "posting")
 check("and the video is recorded", p["remote_id"], "vid_new")
 check("the first attempt never wastes units looking at the channel", looks, [])
 check("and it uploaded exactly once", len(uploads), 1)
@@ -88,7 +90,7 @@ def log_explodes(*a, **k):
 posting.creators.log = log_explodes
 p = reset()
 posting._post(p)
-check("a video that is already up stays posted even if the log will not write", p["status"], "posted")
+check("a video that is already up stays up even if the log will not write", p["status"], "posting")
 check("it is not put back in the queue to be sent again", p.get("due_at"), None)
 check("and the video it became is still recorded", p["remote_id"], "vid_new")
 posting.creators.log = lambda *a, **k: None
@@ -100,7 +102,7 @@ posting._post(p)
 check("a retry looks at the channel before sending anything", looks, ["A Clip Worth Watching"])
 check("and when the clip is already there it is not uploaded again", uploads, [])
 check("the post points at the video that really exists", p["remote_id"], "vid_from_last_try")
-check("and it counts as posted", p["status"], "posted")
+check("and it counts as up", p["status"], "posting")
 
 # ---- two clips with the same title must not be confused for each other
 already_there.answer = ("vid_someone_elses", "https://www.youtube.com/shorts/vid_someone_elses")
@@ -116,7 +118,7 @@ already_there.answer = None
 p = reset(tries=1)
 posting._post(p)
 check("a retry with nothing on the channel does upload", len(uploads), 1)
-check("and it is posted", p["status"], "posted")
+check("and it is up", p["status"], "posting")
 
 # ---- a genuine failure still retries, as it must
 upload.fail = True
@@ -131,6 +133,49 @@ p = reset(tries=2)
 posting._post(p)
 check("after three tries it is marked failed", p["status"], "failed")
 upload.fail = False
+
+# ---- a dead sign-in waits; it does not burn the clip
+#
+# 27 November 2026: Google expired the channel's sign-in (it does that after seven days while an app is still in
+# testing). Every clip that came due tried three times, ten minutes apart, failed all three and was marked
+# failed. Eleven clips were lost that way in one night, over something that only pressing Connect could fix.
+def signed_out(acc, path, title, desc, tags, privacy):
+    uploads.append(title)
+    raise RuntimeError("Refreshing the YouTube sign-in failed (400): invalid_grant - Token has been expired or revoked")
+
+
+rung = []
+posting.accounts.youtube_upload = signed_out
+posting.alerts.notify = lambda text, **k: rung.append(text)
+posting._told_signed_out.clear()
+
+p = reset()
+posting._post(p)
+check("a dead sign-in puts the clip back in the queue rather than failing it", p["status"], "scheduled")
+check("the clip is not counted as having failed a try", p["tries"], 0)
+check("it waits half an hour, not ten minutes", round(p["due_at"] - __import__("time").time()), posting.SIGNED_OUT_WAIT)
+check("and the card says what to do about it", "Press Connect" in str(p["error"]), True)
+check("the bell rings once, saying the clips are waiting", len(rung) == 1 and "waiting" in rung[0], True)
+
+q = reset()
+posting._post(q)
+check("a second clip waits too", q["status"], "scheduled")
+check("but the bell does not ring again for the same account", len(rung), 1)
+
+# three days of this is long enough; the clip is let go rather than waiting for ever
+old = reset(signed_out_since=__import__("time").time() - posting.SIGNED_OUT_GIVE_UP - 1)
+posting._post(old)
+check("a clip that waited three days is let go", old["status"], "failed")
+check("and the reason says why", "three days" in str(old["error"]), True)
+
+# once Connect has been pressed, the waiting clip goes up by itself and the account is forgotten
+posting.accounts.youtube_upload = upload
+already_there.answer = None
+back = reset(signed_out_since=__import__("time").time() - 60)
+posting._post(back)
+check("once the sign-in is back the waiting clip goes up", back["status"], "posting")
+check("and the account stops counting as signed out", posting._told_signed_out, {})
+check("so the clip no longer remembers waiting", "signed_out_since" in back, False)
 
 print("ALL PASSED" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

@@ -302,6 +302,25 @@ def _caption(clip, creator, job=None):
 
 _yt_pause = [0.0]          # YouTube posts wait until this time (the app's daily allowance from Google is used up)
 
+# When an account's sign-in has died, every clip for it waits instead of failing. This remembers which accounts
+# we have already said that about, so the bell rings once rather than once a clip.
+_told_signed_out: dict = {}
+
+SIGNED_OUT_WAIT = 1800     # how long a clip waits before looking again to see whether the sign-in is back
+SIGNED_OUT_GIVE_UP = 3 * 86400   # after three days of waiting, the clip is let go rather than waiting for ever
+
+
+def _signed_out(err: str) -> bool:
+    """Whether this is the account's sign-in having died rather than something that might work next time.
+
+    A sign-in dies when the person takes PeakCut's access away, or when Google expires it on its own, which it
+    does after seven days while the app is still in testing. Trying again in ten minutes cannot fix that: only
+    pressing Connect can. So these are told apart from a bad line or a busy server, which trying again does fix.
+    """
+    low = err.lower()
+    return ("invalid_grant" in low or "refreshing the youtube sign-in" in low
+            or "this sign-in has expired" in low or "token has been expired or revoked" in low)
+
 
 def _pacific_midnight() -> float:
     """The next midnight in California, when Google's daily API allowance resets."""
@@ -372,6 +391,31 @@ def _post(p):
             _save()
             _mirror(p)
             return
+        if _signed_out(str(e)) and acc and clip:
+            # The account's sign-in has died. Trying again in ten minutes cannot help, and three tries later the
+            # clip would be marked failed and lost - which is how a whole evening of clips was burned once, three
+            # tries each, while the sign-in sat dead. So the clip waits instead, looks again every half hour, and
+            # goes up by itself once Connect has been pressed. The bell rings once for the account, not once a clip.
+            since = p.get("signed_out_since") or time.time()
+            p.update(signed_out_since=since, status="scheduled", due_at=time.time() + SIGNED_OUT_WAIT,
+                     error=f"{acc['name']} is signed out. Press Connect on it and this clip goes up by itself.")
+            if time.time() - since < SIGNED_OUT_GIVE_UP:
+                if not _told_signed_out.get(p["account"]):
+                    _told_signed_out[p["account"]] = time.time()
+                    creators.log(p["creator"], f"{p['account_name']} is signed out: its clips are waiting, not lost.")
+                    alerts.notify(f"{p['account_name']} is signed out, so its clips are waiting. Press Connect on "
+                                  f"the account and they go up by themselves.", kind="post")
+                _save()
+                _mirror(p)
+                return
+            # Three days of waiting is long enough that nobody is coming back for it.
+            p["error"] = f"{acc['name']} stayed signed out for three days, so this clip was let go."
+            p["status"] = "failed"
+            creators.log(p["creator"], f"Post failed on {p['account_name']}: {p['error']}")
+            alerts.notify(f"post failed on {p['account_name']} ({p['title']}): {p['error'][:200]}", kind="post")
+            _save()
+            _mirror(p)
+            return
         p["tries"] += 1
         p["error"] = str(e)[-300:]
         if p["tries"] < 3 and clip and acc:
@@ -384,6 +428,10 @@ def _post(p):
         # Marked posted only once the video is really up, and outside the try on purpose: anything that goes
         # wrong from here on (writing the log, saving) must never send the clip a second time. It used to be
         # inside, so a failure after a good upload put the queue back to "waiting" and the clip went up twice.
+        # The sign-in clearly works, so forget that this account was ever signed out: if it dies again later,
+        # the bell should ring again rather than stay quiet because it already rang once.
+        _told_signed_out.pop(p["account"], None)
+        p.pop("signed_out_since", None)
         if acc["platform"] == "youtube":
             # The file is there, but YouTube still has to process it, and until it has, the link shows
             # "processing" and nobody can watch it. The post stays "posting" and _processing below turns it

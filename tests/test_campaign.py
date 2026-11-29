@@ -2,7 +2,14 @@
 with an emoji only when it adds something. Checked without the AI: the title cleaner, the layout, the logo upload, and one real render."""
 import io, re, os, subprocess, sys, tempfile
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-campaign-")
-os.environ.update(DATABASE_URL="", PEAKCUT_VERIFY_EMAIL="0")
+# The address PeakCut is reached at, because the gate in front of every request turns away anything that comes
+# from somewhere else. The checks below talk to the app over that address.
+# A normal multi-user site: one of the checks below is that somebody else cannot see or delete this campaign's
+# logo, which only means anything when people sign in. With sign-in off (the default) every request belongs to
+# the one owner, so "somebody else" was the same person, the delete went through, and the logo was gone by the
+# time the picture was checked.
+os.environ.update(DATABASE_URL="", PEAKCUT_VERIFY_EMAIL="0", PEAKCUT_PUBLIC_URL="https://clips.example.com",
+                  PEAKCUT_ACCOUNTS="1")
 sys.path.insert(0, ".")
 from pathlib import Path   # noqa: E402
 from fastapi.testclient import TestClient   # noqa: E402
