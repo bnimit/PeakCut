@@ -516,11 +516,18 @@ def _processing():
 
 
 GONE_CHECK, _gone_at = 6 * 3600, [0.0]
+# A video YouTube is still processing after three hours counts as posted (PROCESSING_MAX above), because it is
+# nearly always a slow video rather than a broken one, and waiting longer than that tells nobody anything. But
+# just occasionally YouTube never finishes at all: the post then sits there looking successful while nobody can
+# watch it, and the only sign is that it gets no views. One did that for two and a half days before anyone
+# noticed. So a day after it went up it is looked at once more, and if it still cannot be watched it stops
+# counting as posted.
+STUCK_MAX = 24 * 3600
 
 
 def check_gone(days=14):
     """Every few hours: YouTube posts from the last two weeks that YouTube no longer has (deleted on the channel, or
-    taken down) stop showing as posted, and say what happened."""
+    taken down) stop showing as posted, and say what happened. So do ones YouTube never finished processing."""
     recent = [p for p in list(_posts) if p.get("platform") == "youtube" and p["status"] == "posted" and p.get("remote_id")
               and p.get("user") and time.time() - float(p.get("posted_at") or 0) < days * 86400]
     changed = False
@@ -537,6 +544,14 @@ def check_gone(days=14):
                         state, why = states.get(p["remote_id"], ("processed", ""))
                         if state in ("deleted", "rejected"):
                             p.update(status="failed", removed=True, error=REASONS.get(why) or "This video is no longer on YouTube: it was deleted on the channel or taken down by YouTube.")
+                            _mirror(p)
+                            changed = True
+                        elif state == "uploaded" and time.time() - float(p.get("uploaded_at") or p.get("posted_at") or 0) > STUCK_MAX:
+                            msg = ("YouTube has been processing this for over a day and it still can't be watched. "
+                                   "Delete it on the channel, then press Retry to put the clip up again.")
+                            p.update(status="failed", error=msg)
+                            creators.log(p["creator"], f"Post failed on {p['account_name']}: {msg}")
+                            alerts.notify(f"post stuck on {p['account_name']} ({p.get('title', '')}): {msg}", kind="post")
                             _mirror(p)
                             changed = True
         except Exception:  # noqa: BLE001 - looked at again next time

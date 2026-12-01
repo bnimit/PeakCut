@@ -55,5 +55,24 @@ except Exception:  # noqa: BLE001
 posting.threading.Thread = real
 check("a restart while YouTube processes keeps waiting for it", d["status"] == "posting" and d["processing"])
 
+
+# After hours of processing a video counts as posted, because that is nearly always a slow video rather than a
+# broken one. But sometimes YouTube simply never finishes, and then the post sits there looking successful while
+# nobody can watch it: one did that for two and a half days without anyone noticing. So a day later it is checked
+# once more, and a video still not watchable stops counting as posted.
+def stuck(rid, uploaded_ago):
+    p = post(rid)
+    p.update(status="posted", processing=False, posted_at=time.time() - uploaded_ago,
+             uploaded_at=time.time() - uploaded_ago)
+    state[rid] = ("uploaded", "")
+    return p
+
+
+e, f = stuck("v5", 2 * 86400), stuck("v6", 3600)
+posting.check_gone()
+check("a video YouTube never finishes stops counting as posted",
+      e["status"] == "failed" and "still can't be watched" in (e["error"] or ""), str(e))
+check("a video YouTube is only slow with is left alone", f["status"] == "posted", str(f))
+
 print("\nALL PASS" if not fails else f"\n{len(fails)} FAILED: {fails}")
 sys.exit(1 if fails else 0)
