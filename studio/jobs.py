@@ -557,7 +557,8 @@ def request_render(jid, cid, changes: dict):
         if not t:
             raise ValueError("That style isn't there any more. Pick another one.")
         new.update(template=t["id"], look=templates.clean_look(t["look"]), layout=t["look"]["layout"])
-    elif "style" in changes or "layout" in changes:  # the old caption style and layout choices
+    elif "style" in changes or ("layout" in changes and not clip.get("look")):
+        # the old caption style and layout choices, from before there were templates
         new.pop("look", None)
         new["template"] = ""
     if "hashtags" in changes:
@@ -566,6 +567,10 @@ def request_render(jid, cid, changes: dict):
         new["style"] = DEFAULTS["style"]
     if new.get("layout") not in render.LAYOUTS:
         new["layout"] = DEFAULTS["layout"]
+    if "layout" in changes and not changes.get("template") and "style" not in changes and new.get("look"):
+        # Only the picture is being changed. The clip keeps the caption style it was made with, so making
+        # one clip again with a different picture does not leave it looking unlike the rest of the channel.
+        new["look"] = {**new["look"], "layout": new["layout"]}
     new.pop("draft", None)
     clip.update(new, status="queued")
     clip.pop("draft", None)
