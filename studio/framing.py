@@ -183,8 +183,8 @@ def _px(p, box):
     sw, sh = p["w"], p["h"]
     w = min(sw, max(2, int(round(box["w"] * sw)) // 2 * 2))
     h = min(sh, max(2, int(round(box["h"] * sh)) // 2 * 2))
-    x = min(sw - w, max(0, int(round(box["x"] * sw)) // 2 * 2))
-    y = min(sh - h, max(0, int(round(box["y"] * sh)) // 2 * 2))
+    x = min((sw - w) // 2 * 2, max(0, int(round(box["x"] * sw)) // 2 * 2))       # even, so the picture stays valid
+    y = min((sh - h) // 2 * 2, max(0, int(round(box["y"] * sh)) // 2 * 2))       # even, even on a source of odd size
     return x, y, w, h
 
 
@@ -198,7 +198,9 @@ def graph(p, prefilter="") -> str:
     the video by its frame numbers and drawn over a blurred copy of itself, showing the box across the full width
     (or the whole frame, when it has no box). The stretches are joined again, so the sound stays in step. The
     framing changes with a hard cut: one encode, one filter, every frame kept."""
-    fps, segs, n = p["fps"], p["segments"], len(p["segments"])
+    fps = p["fps"]
+    segs = p["segments"] or [{"a": 0, "b": p["frames"], "box": None}]     # no stretches: the whole frame, all the way
+    n = len(segs)
     out = [f"[0:v]{prefilter}fps={fps},format=yuv420p" + (f",split={n}" + "".join(f"[s{i}]" for i in range(n)) if n > 1 else "[s0]")]
     for i, s in enumerate(segs):
         cut = f"[s{i}]trim=start_frame={s['a']}" + (f":end_frame={s['b']}" if i < n - 1 else "") + ",setpts=PTS-STARTPTS"

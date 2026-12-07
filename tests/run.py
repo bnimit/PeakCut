@@ -94,6 +94,8 @@ def main() -> int:
                 ("a campaign posts its clips by itself: score, gap, daily limit", ["tests/test_campaign_autopost.py"]),
                 ("templates: ready-made and own, picked per video or streamer, old looks kept", ["tests/test_templates.py"]),
                 ("podcast split screen: two people stacked, one full, switching with the camera", ["tests/test_split.py"]),
+                ("follow the menu: where it is found, drawn as one picture, the full frame when nothing is found", ["tests/test_framing.py"]),
+                ("the AI finds the menu on real frames, and a bad answer is no answer", ["tests/test_framing_ai.py"]),
                 ("Twitch ads are left out of recordings", ["tests/test_adskip.py"]),
                 ("a YouTube post is posted once YouTube has processed it", ["tests/test_youtube_processing.py"]),
                 ("caption language: picked per video or streamer, translated line by line in sync", ["tests/test_caption_lang.py"]),

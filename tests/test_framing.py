@@ -2,7 +2,8 @@
 import os, sys, tempfile
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-framing-"); os.environ["DATABASE_URL"] = ""
 sys.path.insert(0, ".")
-from studio import framing, render   # noqa: E402
+from studio import auth, creators, ctx, db, framing, render, templates, tools   # noqa: E402,F401
+db.init()
 fails = []
 
 
@@ -101,6 +102,86 @@ check("a stretch with no box shows the whole width", "crop=" not in framing.grap
 check("the captions move with the framing", len(framing.cap_places(plan3)) == len(plan3["segments"]))
 check("captions sit where the blurred fill puts them",
       framing.cap_places(plan3)[0][2] == render.geometry(640, 360, "blur")[3], framing.cap_places(plan3))
+
+# a box that does not land on even pixels still crops to even ones, inside the picture
+odd = {"x": 0.333, "y": 0.111, "w": 0.451, "h": 0.377}
+for sw, sh in ((640, 360), (641, 361)):
+    g = framing.graph({"fps": 30, "frames": 60, "w": sw, "h": sh, "segments": [{"a": 0, "b": 60, "box": odd}]})
+    cw, ch, cx, cy = (int(v) for v in g.split("crop=")[1].split(",")[0].split(":"))
+    check(f"a box that is not on even pixels crops to even ones ({sw}x{sh})",
+          all(v % 2 == 0 for v in (cw, ch, cx, cy)) and cx + cw <= sw and cy + ch <= sh and cx >= 0 and cy >= 0, (cw, ch, cx, cy))
+edge_box = {"x": 0.6, "y": 0.62, "w": 0.45, "h": 0.4}
+g = framing.graph({"fps": 30, "frames": 60, "w": 641, "h": 361, "segments": [{"a": 0, "b": 60, "box": edge_box}]})
+cw, ch, cx, cy = (int(v) for v in g.split("crop=")[1].split(",")[0].split(":"))
+check("on a source with an odd size, a box against the far edge still starts on an even pixel",
+      cx % 2 == 0 and cy % 2 == 0 and cx + cw <= 641 and cy + ch <= 361, (cw, ch, cx, cy))
+check("a plan with no stretches still draws the whole frame",
+      "[v0]" in framing.graph({"fps": 30, "frames": 60, "w": 640, "h": 360, "segments": []}))
+check("a stretch with a box is cropped to it (160 across, 36 down, 320 by 216)",
+      "crop=320:216:160:36" in framing.graph(one_seg), framing.graph(one_seg))
+tall_box = {"x": 0.3, "y": 0.05, "w": 0.2, "h": 0.9}
+plan_tall = {"fps": 30, "frames": 60, "w": 640, "h": 360, "segments": [{"a": 0, "b": 60, "box": tall_box}]}
+check("a box with a bit of the width gives the captions their place under the blurred fill",
+      framing.cap_places(one_seg)[0][2] == 1504, framing.cap_places(one_seg))
+check("a tall box fills the screen, and the captions go where a filled screen puts them",
+      framing.cap_places(plan_tall)[0][2] == render.geometry(128, 324, "crop")[3]
+      and f"crop={render.W}:{render.H}" in framing.graph(plan_tall), framing.cap_places(plan_tall))
+
+# the layout
+look = templates.clean_look({"layout": "menu"})
+check("the layout is offered everywhere a layout is named",
+      "menu" in render.LAYOUTS and "menu" in templates.LAYOUTS and "menu" in templates.LAYOUT_NAMES
+      and templates.LAYOUT_NAMES["menu"] == "Follow the menu" and look["layout"] == "menu")
+check("it needs no more quality than a full frame", render.needed_height({**look, "layout": "menu"}) == render.needed_height({**look, "layout": "blur"}) == 1080)
+check("with no plan it falls back to the full frame", render.geometry(1280, 720, "menu") == render.geometry(1280, 720, "blur"))
+check("it puts no camera box on the clip", templates.clean_look({"layout": "menu", "cam": {"x": 0, "y": 0, "w": 100, "h": 40}})["cam"] is None)
+
+def probe(path, what):
+    return subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", f"stream={what}",
+                           "-of", "csv=p=0", str(path)], capture_output=True, text=True).stdout.strip()
+
+from pathlib import Path   # noqa: E402
+vid = os.path.join(os.environ["PEAKCUT_DATA"], "game.mp4")
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:d=3:r=30", "-f", "lavfi", "-i", "sine=d=3",
+                "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", vid], check=True)
+render.install_fonts()
+out = Path(os.environ["PEAKCUT_DATA"]) / "out"
+made = {}
+for lay in ("blur", "menu"):
+    made[lay] = render.render_clip(Path(vid), out, lay, {"start": 0, "end": 2, "hook": "hi", "look": templates.clean_look({"layout": lay})}, [], 1280, 720)
+check("a clip made with no AI set up still comes out", (out / "menu.mp4").stat().st_size > 10000, made)
+check("it comes out as the full-frame layout does", made["menu"]["layout"] == "blur", made["menu"])
+check("the same size and the same number of frames as a full frame",
+      probe(out / "menu.mp4", "width,height") == probe(out / "blur.mp4", "width,height") == "1080,1920"
+      and probe(out / "menu.mp4", "nb_read_frames") == probe(out / "blur.mp4", "nb_read_frames"),
+      (probe(out / "menu.mp4", "nb_read_frames"), probe(out / "blur.mp4", "nb_read_frames")))
+
+# with a plan, the clip is drawn from it, and the layout says so
+fake = {"fps": 30, "frames": 60, "w": 1280, "h": 720, "segments": [{"a": 0, "b": 30, "box": None}, {"a": 30, "b": 60, "box": box}]}
+_real = framing.plan
+framing.plan = lambda *a, **k: fake
+try:
+    made2 = render.render_clip(Path(vid), out, "menu2", {"start": 0, "end": 2, "hook": "hi", "look": templates.clean_look({"layout": "menu"})}, [], 1280, 720)
+finally:
+    framing.plan = _real
+check("with a plan the clip is made from it", made2["layout"] == "menu" and (out / "menu2.mp4").stat().st_size > 10000, made2)
+check("and it is the short's size, every frame kept",
+      probe(out / "menu2.mp4", "width,height") == "1080,1920" and probe(out / "menu2.mp4", "nb_read_frames") == probe(out / "blur.mp4", "nb_read_frames"))
+
+# a live recording cannot use it
+u, _ = auth._create("menu@example.com", "M", password_hash="x")
+with ctx.as_user(u.id):
+    t = templates.add({"name": "Menu", "look": {"layout": "menu"}})
+    def err(f, *a):
+        try:
+            f(*a)
+        except ValueError as e:
+            return str(e)
+        return ""
+    check("a live creator cannot be set to it",
+          err(creators._clean, {"template": t["id"]}) == "That look is not for live recordings.", err(creators._clean, {"template": t["id"]}))
+    check("nor to the layout by name", err(creators._clean, {"layout": "menu"}) == "That look is not for live recordings.")
+    check("other looks are still fine", err(creators._clean, {"template": "b-bounce", "layout": "blur"}) == "")
 
 print(f"\n{len(fails)} FAILED: {fails}" if fails else "\nALL PASS")
 sys.exit(1 if fails else 0)
