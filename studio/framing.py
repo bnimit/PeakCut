@@ -176,3 +176,49 @@ def plan(src, start, end, src_w, src_h, prefilter="", title="", hook="", nice=()
     if not any(_fit(b, src_w) for b in boxes):
         return None
     return build(ranges, boxes, src_w, src_h, fps)
+
+
+def _px(p, box):
+    """A box (shares of the frame) as whole, even pixels for ffmpeg's crop: (x, y, w, h), kept inside the picture."""
+    sw, sh = p["w"], p["h"]
+    w = min(sw, max(2, int(round(box["w"] * sw)) // 2 * 2))
+    h = min(sh, max(2, int(round(box["h"] * sh)) // 2 * 2))
+    x = min(sw - w, max(0, int(round(box["x"] * sw)) // 2 * 2))
+    y = min(sh - h, max(0, int(round(box["y"] * sh)) // 2 * 2))
+    return x, y, w, h
+
+
+def _shown(p, box):
+    """The size of the part of the video a stretch shows: the box, or the whole frame when it has none."""
+    return _px(p, box)[2:] if box else (p["w"], p["h"])
+
+
+def graph(p, prefilter="") -> str:
+    """The ffmpeg filter that draws a plan: from [0:v] to [v0], ready for the captions. Each stretch is cut out of
+    the video by its frame numbers and drawn over a blurred copy of itself, showing the box across the full width
+    (or the whole frame, when it has no box). The stretches are joined again, so the sound stays in step. The
+    framing changes with a hard cut: one encode, one filter, every frame kept."""
+    fps, segs, n = p["fps"], p["segments"], len(p["segments"])
+    out = [f"[0:v]{prefilter}fps={fps},format=yuv420p" + (f",split={n}" + "".join(f"[s{i}]" for i in range(n)) if n > 1 else "[s0]")]
+    for i, s in enumerate(segs):
+        cut = f"[s{i}]trim=start_frame={s['a']}" + (f":end_frame={s['b']}" if i < n - 1 else "") + ",setpts=PTS-STARTPTS"
+        if s["box"]:
+            x, y, w, h = _px(p, s["box"])
+            cut += f",crop={w}:{h}:{x}:{y}"
+        sw, sh = _shown(p, s["box"])
+        fg = min(render.H, max(2, int(round(render.W * sh / sw / 2)) * 2))
+        out.append(f"{cut},split=2[a{i}][b{i}]")
+        out.append(f"[a{i}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,"
+                   f"scale={render.W}:{render.H},eq=brightness=-0.14:saturation=1.15[bg{i}]")
+        out.append(f"[b{i}]scale={render.W}:{fg}:force_original_aspect_ratio=increase,crop={render.W}:{fg}[fg{i}]")
+        out.append(f"[bg{i}][fg{i}]overlay=0:(H-h)/2,setsar=1[p{i}]")
+    if n > 1:
+        out.append("".join(f"[p{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v0]")
+        return ";".join(out) + ";"
+    return ";".join(out).replace("[p0]", "[v0]") + ";"
+
+
+def cap_places(p) -> list:
+    """[(from second, to second, caption height)] for the captions. They sit where the blurred-fill look puts
+    them for the part each stretch shows, so a viewer sees no difference in where the words are."""
+    return [(s["a"] / p["fps"], s["b"] / p["fps"], render.geometry(*_shown(p, s["box"]), "blur")[3]) for s in p["segments"]]

@@ -75,5 +75,32 @@ tall = {"x": 0.4, "y": 0.1, "w": 0.1, "h": 0.8}
 check("a tall narrow box that has to grow into the whole picture is dropped",
       framing.build([(0, 60)], [tall], 1920, 1080, 30)["segments"][0]["box"] is None)
 
+# drawing the plan: a real video through the real graph
+import subprocess   # noqa: E402
+
+
+def run(plan, secs):
+    out = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=640x360:r=30:d={secs}", "-filter_complex",
+                          framing.graph(plan).rstrip(";"), "-map", "[v0]", "-f", "framecrc", "-"], capture_output=True, text=True, timeout=600)
+    return out, [l for l in out.stdout.splitlines() if l and not l.startswith("#")]
+
+
+box = {"x": 0.25, "y": 0.1, "w": 0.5, "h": 0.6}
+plan3 = {"fps": 30, "frames": 90, "w": 640, "h": 360, "segments": [
+    {"a": 0, "b": 30, "box": None}, {"a": 30, "b": 60, "box": box}, {"a": 60, "b": 90, "box": {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}}]}
+out, fr = run(plan3, 3)
+check("ffmpeg accepts the plan's graph", out.returncode == 0, out.stderr[-600:])
+check("every frame comes out, so the sound stays in step", len(fr) == 90, len(fr))
+check("the output is the short's own size", fr and fr[0].split(",")[-2].strip() == str(1080 * 1920 * 3 // 2), fr[:1])
+one_seg = {"fps": 30, "frames": 60, "w": 640, "h": 360, "segments": [{"a": 0, "b": 60, "box": box}]}
+check("one stretch does not become a concat", "concat" not in framing.graph(one_seg))
+out, fr = run(one_seg, 2)
+check("a single stretch renders every frame", out.returncode == 0 and len(fr) == 60, out.stderr[-600:])
+check("a stretch with no box shows the whole width", "crop=" not in framing.graph(
+    {**one_seg, "segments": [{"a": 0, "b": 60, "box": None}]}.copy()).split("crop=270")[0])
+check("the captions move with the framing", len(framing.cap_places(plan3)) == len(plan3["segments"]))
+check("captions sit where the blurred fill puts them",
+      framing.cap_places(plan3)[0][2] == render.geometry(640, 360, "blur")[3], framing.cap_places(plan3))
+
 print(f"\n{len(fails)} FAILED: {fails}" if fails else "\nALL PASS")
 sys.exit(1 if fails else 0)
