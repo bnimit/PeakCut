@@ -723,7 +723,7 @@ def look_for_panels(jpegs, title="", hook="", timeout=None):
                 continue
             try:
                 y0, x0, y1, x1 = (max(0.0, min(1000.0, float(v))) / 1000.0 for v in list(row.get("box_2d") or [])[:4])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue                 # one box that makes no sense does not spoil the others
             out[at] = {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
     except Exception:  # noqa: BLE001 - no answer is not a failure, the clip is framed without it

@@ -64,6 +64,10 @@ reply["out"] = [{"picture": 0, "found": True, "box_2d": [0, 0, 500]},
 out = brain.look_for_panels([j, j, j, j])
 check("broken boxes are nothing, and do not spoil the others",
       out[:3] == [None, None, None] and out[3] and out[3]["w"] == 0.5, str(out))
+reply["out"] = [{"picture": 0, "found": True, "box_2d": [0, 0, 10 ** 400, 5]},
+                {"picture": 1, "found": True, "box_2d": [0, 0, 500, 500]}]
+out = brain.look_for_panels([j, j])
+check("an enormous number in one box does not spoil the other", out[0] is None and out[1] and out[1]["w"] == 0.5, str(out))
 reply["out"] = [{"picture": 1, "found": True, "box_2d": [0, 0, 500, 500]}]
 out = brain.look_for_panels([j, j])
 check("a box goes to the picture it names", out[0] is None and out[1] and out[1]["w"] == 0.5, str(out))
@@ -107,6 +111,11 @@ check("the AI is shown real pictures, one for each stretch, with the clip's word
 p = framing.plan(vid, 0, 3, 1000, 500, prefilter="crop=1000:500:0:0,")
 check("the boxes are shares of what the prefilter left, not of the whole source",
       asked[-1]["sizes"][-1] == (1000, 500) and p and p["w"] == 1000 and p["h"] == 500, str(asked[-1]))
+p = framing.plan(vid, 1, 3, 1280, 720)
+check("a clip that starts later has its own frames, counted from 0",
+      p and p["frames"] == 2 * config.OUT_FPS and p["segments"][0]["a"] == 0, str(p))
+check("a source under about 838 wide cannot carry any box, whatever the AI says",
+      framing.plan(vid, 0, 3, 800, 450, prefilter="crop=800:450:0:0,") is None)
 said["out"] = lambda n: [None] * n
 check("a model that says nothing gives no plan", framing.plan(vid, 0, 3, 1280, 720) is None)
 said["out"] = lambda n: [{"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}] * n
@@ -114,7 +123,7 @@ check("boxes that are all the whole picture give no plan", framing.plan(vid, 0, 
 check("a clip with no frames gives no plan", framing.plan(Path(os.environ["PEAKCUT_DATA"]) / "nope.mp4", 0, 3, 1280, 720) is None)
 check("this file does not need OpenCV", "cv2" not in open("studio/framing.py").read().replace("OpenCV", ""))
 check("a box with an enormous number is no box, and no error",
-      framing._fit({"x": 1e999, "y": 0, "w": 10 ** 400, "h": 0.5}, 1280) is None)
+      framing._fit({"x": 0.1, "y": 0, "w": 10 ** 400, "h": 0.5}, 1280) is None)
 
 print("\nALL PASS" if not fails else f"\n{len(fails)} FAILED: {fails}")
 sys.exit(1 if fails else 0)
