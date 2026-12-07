@@ -714,10 +714,12 @@ def look_for_panels(jpegs, title="", hook="", timeout=None):
         for k, row in enumerate(answer if isinstance(answer, list) else []):
             if not isinstance(row, dict):
                 continue
+            # The place in the list stands in for the picture number only when the answer gives none at all. A number
+            # that makes no sense is dropped: guessing could put a box on the wrong stretch, which is worse than none.
             at = row.get("picture", k)
-            if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at < n:
-                at = k
-            if not row.get("found") or at >= n:
+            if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at < n or out[at] is not None:
+                continue                 # also: a picture already given a box keeps it
+            if not row.get("found"):
                 continue
             try:
                 y0, x0, y1, x1 = (max(0.0, min(1000.0, float(v))) / 1000.0 for v in list(row.get("box_2d") or [])[:4])

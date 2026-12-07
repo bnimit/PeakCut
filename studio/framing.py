@@ -9,8 +9,10 @@ a very big change. A panel opening is a much smaller one, so this file has its o
 
 Runs on the processor with plain arithmetic: free, no service, no AI."""
 import math
+import subprocess
 
-from . import render
+from . import brain, config, render
+from .split import MIN_ASPECT
 
 JUMP = 8.0            # how big a change from the frame before starts a new stretch (a camera cut is over 14)
 MAX_HOLD = 6.0        # seconds: a calm stretch longer than this is cut into pieces, so the AI gets more than one look
@@ -74,7 +76,7 @@ def _fit(box, src_w):
         return None
     try:
         x, y, w, h = (float(box[k]) for k in ("x", "y", "w", "h"))
-    except (KeyError, TypeError, ValueError):                  # the AI's answer is not to be trusted: a broken box is no box
+    except (KeyError, TypeError, ValueError, OverflowError):                  # the AI's answer is not to be trusted: a broken box is no box
         return None
     if not all(math.isfinite(v) for v in (x, y, w, h)):
         return None
@@ -110,3 +112,67 @@ def build(ranges, boxes, src_w, src_h, fps) -> dict:
         else:
             segs.append({"a": a, "b": b, "box": box})
     return {"fps": fps, "frames": ranges[-1][1] if ranges else 0, "w": src_w, "h": src_h, "segments": segs}
+
+
+LOOK_W = 1024         # pixels: the widest picture shown to the AI (a smaller source is shown as it is)
+
+
+def _gray_frames(src, start, dur, prefilter, fps, nice):
+    """The clip's frames as tiny greyscale pictures (64 x 36), numbers only, to see when the picture changes.
+    Same seek, same crop and same frame rate as the render, so frame number n here is frame number n there.
+    This asks ffmpeg for grey frames itself instead of using OpenCV as studio/split.py does: this layout has to work
+    on a machine that has no OpenCV."""
+    import numpy as np
+    from .media import NO_WINDOW
+    cmd = [*nice, "ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", str(src), "-an",
+           "-vf", f"{prefilter}fps={fps},scale=64:36:flags=area,format=gray", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    try:
+        raw = p.stdout.read()
+    finally:
+        p.stdout.close()
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+    size = 64 * 36
+    return [np.frombuffer(raw[i:i + size], np.uint8).astype(np.int16) for i in range(0, len(raw) - size + 1, size)]
+
+
+def _picture(src, start, n, prefilter, fps, nice):
+    """Frame number n of the clip as a JPEG (what the render will show at that moment), or None if it can't be had."""
+    from .media import NO_WINDOW
+    at = start + (n + 0.5) / fps
+    cmd = [*nice, "ffmpeg", "-v", "error", "-ss", f"{at:.3f}", "-i", str(src), "-an", "-vf",
+           f"{prefilter}scale='min({LOOK_W},iw)':-2", "-frames:v", "1", "-f", "mjpeg", "pipe:1"]
+    try:
+        out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW,
+                             timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out or None
+
+
+def plan(src, start, end, src_w, src_h, prefilter="", title="", hook="", nice=()):
+    """Look at the clip start..end of `src` and plan where to frame it, on the menu or panel that is open.
+    `prefilter` is a crop applied first (the part of the video a style shows), src_w x src_h being the size after it,
+    so the boxes are shares of that, not of the whole video. Returns the plan from build(), or None when there is
+    nothing to plan: a vertical or square video, the AI not set up, no frames, or no panel found anywhere. The clip
+    is then laid out as it would be without this step. Never an error: a clip is made with or without this."""
+    if src_w / max(1, src_h) < MIN_ASPECT or not config.ai_ready():
+        return None
+    fps, nice = config.OUT_FPS, list(nice)
+    try:
+        frames = _gray_frames(src, start, end - start, prefilter, fps, nice)
+        if not frames:
+            return None
+        diffs = [0.0] + [float(abs(b - a).mean()) for a, b in zip(frames, frames[1:])]
+        ranges = stretches(diffs, fps)
+        pictures = [_picture(src, start, (a + b) // 2, prefilter, fps, nice) for a, b in ranges]
+        if not all(pictures):
+            return None
+        boxes = brain.look_for_panels(pictures, title=title, hook=hook)
+    except Exception:  # noqa: BLE001 - a clip is made with or without this step
+        return None
+    if not any(_fit(b, src_w) for b in boxes):
+        return None
+    return build(ranges, boxes, src_w, src_h, fps)
