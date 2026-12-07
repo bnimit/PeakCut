@@ -2,7 +2,7 @@
 import os, sys, tempfile
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-framing-"); os.environ["DATABASE_URL"] = ""
 sys.path.insert(0, ".")
-from studio import framing   # noqa: E402
+from studio import framing, render   # noqa: E402
 fails = []
 
 
@@ -51,13 +51,29 @@ check("the widened box still holds the panel",
       and got["y"] <= narrow["y"] and got["y"] + got["h"] >= narrow["y"] + narrow["h"])
 check("a bigger source allows the full zoom",
       framing.build([(0, 60)], [narrow], 3840, 2160, 30)["segments"][0]["box"]["w"] - narrow["w"] < 0.01)
-from studio import render   # noqa: E402
 check("nothing is enlarged past the sharp limit",
       render.W / (got["w"] * 1920) <= render.SLACK + 1e-9, render.W / (got["w"] * 1920))
 edge = {"x": 0.85, "y": 0.0, "w": 0.15, "h": 0.3}
 got = framing.build([(0, 60)], [edge], 1920, 1080, 30)["segments"][0]["box"]
 check("a widened box at the edge stays inside the frame and holds the panel",
       got and got["x"] >= 0 and got["x"] + got["w"] <= 1.0 + 1e-9 and got["x"] <= edge["x"], got)
+
+over = {"x": 0.9, "y": 0.1, "w": 0.3, "h": 0.4}
+got = framing.build([(0, 60)], [over], 3840, 2160, 30)["segments"][0]["box"]
+check("a box hanging off the frame is slid back inside", got and got["x"] + got["w"] <= 1.0 + 1e-9 and got["x"] >= 0, got)
+check("a box with a negative corner is slid back inside",
+      framing.build([(0, 60)], [{"x": -0.2, "y": -0.1, "w": 0.3, "h": 0.3}], 3840, 2160, 30)["segments"][0]["box"]["x"] == 0.0)
+check("a box with a number that is not a number is dropped",
+      framing.build([(0, 60)], [{"x": float("nan"), "y": 0.1, "w": 0.3, "h": 0.3}], 3840, 2160, 30)["segments"][0]["box"] is None)
+for name, bad in (("missing a side", {"x": 0.1, "y": 0.1, "w": 0.3}), ("holding text", {"x": "a", "y": 0, "w": 0.3, "h": 0.3}),
+                  ("holding nothing", {"x": None, "y": 0, "w": 0.3, "h": 0.3}), ("not a box at all", 5)):
+    check(f"a box {name} shows the whole frame", framing.build([(0, 60)], [bad], 3840, 2160, 30)["segments"][0]["box"] is None)
+p = framing.build([(0, 60), (60, 120), (120, 180)], [mid], 1920, 1080, 30)
+check("stretches the AI gave no box for show the whole frame and are still covered",
+      p["segments"][-1]["b"] == 180 and p["segments"][-1]["box"] is None and p["frames"] == 180, p["segments"])
+tall = {"x": 0.4, "y": 0.1, "w": 0.1, "h": 0.8}
+check("a tall narrow box that has to grow into the whole picture is dropped",
+      framing.build([(0, 60)], [tall], 1920, 1080, 30)["segments"][0]["box"] is None)
 
 print(f"\n{len(fails)} FAILED: {fails}" if fails else "\nALL PASS")
 sys.exit(1 if fails else 0)

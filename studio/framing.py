@@ -8,6 +8,8 @@ It does not reuse the camera-cut finder of studio/split.py: that one is tuned fo
 a very big change. A panel opening is a much smaller one, so this file has its own, lower bar.
 
 Runs on the processor with plain arithmetic: free, no service, no AI."""
+import math
+
 from . import render
 
 JUMP = 8.0            # how big a change from the frame before starts a new stretch (a camera cut is over 14)
@@ -66,11 +68,16 @@ def stretches(diffs, fps) -> list:
 
 def _fit(box, src_w):
     """The box the AI pointed at, made fit to use: None if it is too small to be a panel or is the whole picture.
-    A box the source is too small to show sharply is widened about its own middle (and kept inside the frame), so
+    A box the source is too small to show sharply is widened about its own middle (and kept inside the frame, as is any box), so
     it still holds the panel and nothing is enlarged past render.SLACK."""
     if not box:
         return None
-    x, y, w, h = (float(box[k]) for k in ("x", "y", "w", "h"))
+    try:
+        x, y, w, h = (float(box[k]) for k in ("x", "y", "w", "h"))
+    except (KeyError, TypeError, ValueError):                  # the AI's answer is not to be trusted: a broken box is no box
+        return None
+    if not all(math.isfinite(v) for v in (x, y, w, h)):
+        return None
     if w < MIN_BOX or h < MIN_BOX or w > MAX_BOX or h > MAX_BOX:
         return None
     if render.W / (w * src_w) > render.SLACK:                  # enlarged too much: take in more of the picture
@@ -79,8 +86,8 @@ def _fit(box, src_w):
         w, h = min(1.0, w * grow), min(1.0, h * grow)
         if w > MAX_BOX or h > MAX_BOX:                         # it ends up the whole picture: nothing to zoom into
             return None
-        x = min(max(cx - w / 2, 0.0), 1.0 - w)
-        y = min(max(cy - h / 2, 0.0), 1.0 - h)
+        x, y = cx - w / 2, cy - h / 2
+    x, y = min(max(x, 0.0), 1.0 - w), min(max(y, 0.0), 1.0 - h)     # a box hanging off the picture is slid back in
     return {"x": x, "y": y, "w": w, "h": h}
 
 
@@ -92,7 +99,9 @@ def _same(p, q) -> bool:
 
 def build(ranges, boxes, src_w, src_h, fps) -> dict:
     """The plan from what the AI saw: one box (or None) for each stretch in `ranges`. A box of None shows the
-    whole frame. Neighbouring stretches with the same box become one."""
+    whole frame, and so is any stretch the AI gave no box for. Neighbouring stretches with the same box become one."""
+    boxes = list(boxes)[:len(ranges)]
+    boxes += [None] * (len(ranges) - len(boxes))
     segs = []
     for (a, b), box in zip(ranges, boxes):
         box = _fit(box, src_w)
