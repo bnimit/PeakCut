@@ -8,12 +8,17 @@ It does not reuse the camera-cut finder of studio/split.py: that one is tuned fo
 a very big change. A panel opening is a much smaller one, so this file has its own, lower bar.
 
 Runs on the processor with plain arithmetic: free, no service, no AI."""
+from . import render
 
 JUMP = 8.0            # how big a change from the frame before starts a new stretch (a camera cut is over 14)
-MAX_HOLD = 6.0        # seconds: a stretch this long is cut anyway, so the AI gets more than one look at a long scene
+MAX_HOLD = 6.0        # seconds: a calm stretch longer than this is cut into pieces, so the AI gets more than one look
 MIN_HOLD = 1.0        # seconds: a stretch shorter than this is too brief to look at and joins its neighbour
-MAX_LOOKS = 8         # most stretches one clip is cut into; a very choppy clip joins the shortest ones past this
+MAX_LOOKS = 12        # most stretches one clip is cut into; past this the shortest ones join their neighbours,
+                      # so on a long clip a stretch can end up longer than MAX_HOLD
 GAP = 4               # frames: two changes closer than this are one change
+MIN_BOX = 0.08        # a box narrower or shorter than this share of the frame is too small to be a panel
+MAX_BOX = 0.92        # a box wider or taller than this share of the frame is the whole picture, nothing to zoom into
+SAME = 0.04           # two boxes whose edges are all within this share of the frame are the same box
 
 
 def _jumps(diffs) -> list:
@@ -39,7 +44,8 @@ def _join_shortest(parts) -> None:
 
 def stretches(diffs, fps) -> list:
     """The clip as stretches [(first frame, end frame)], the end not included, covering every frame. A stretch
-    starts where the picture changes, or after MAX_HOLD seconds even if it does not."""
+    starts where the picture changes, and a calm one longer than MAX_HOLD seconds is cut into equal pieces. A clip
+    with more than MAX_LOOKS stretches (very choppy, or simply long) has its shortest ones joined to a neighbour."""
     total = len(diffs)
     if total == 0:
         return []
@@ -53,6 +59,45 @@ def stretches(diffs, fps) -> list:
         n = -(-(b - a) // longest)
         cut += [(a + (b - a) * k // n, a + (b - a) * (k + 1) // n) for k in range(n)]
     parts = cut
-    while len(parts) > MAX_LOOKS:           # a very choppy clip: the shortest stretches join their neighbours
+    while len(parts) > MAX_LOOKS:           # too many stretches: the shortest ones join their neighbours
         _join_shortest(parts)
     return parts
+
+
+def _fit(box, src_w):
+    """The box the AI pointed at, made fit to use: None if it is too small to be a panel or is the whole picture.
+    A box the source is too small to show sharply is widened about its own middle (and kept inside the frame), so
+    it still holds the panel and nothing is enlarged past render.SLACK."""
+    if not box:
+        return None
+    x, y, w, h = (float(box[k]) for k in ("x", "y", "w", "h"))
+    if w < MIN_BOX or h < MIN_BOX or w > MAX_BOX or h > MAX_BOX:
+        return None
+    if render.W / (w * src_w) > render.SLACK:                  # enlarged too much: take in more of the picture
+        grow = render.W / (render.SLACK * src_w) / w
+        cx, cy = x + w / 2, y + h / 2
+        w, h = min(1.0, w * grow), min(1.0, h * grow)
+        if w > MAX_BOX or h > MAX_BOX:                         # it ends up the whole picture: nothing to zoom into
+            return None
+        x = min(max(cx - w / 2, 0.0), 1.0 - w)
+        y = min(max(cy - h / 2, 0.0), 1.0 - h)
+    return {"x": x, "y": y, "w": w, "h": h}
+
+
+def _same(p, q) -> bool:
+    if p is None or q is None:
+        return p is q
+    return all(abs(p[k] - q[k]) < SAME for k in ("x", "y", "w", "h"))
+
+
+def build(ranges, boxes, src_w, src_h, fps) -> dict:
+    """The plan from what the AI saw: one box (or None) for each stretch in `ranges`. A box of None shows the
+    whole frame. Neighbouring stretches with the same box become one."""
+    segs = []
+    for (a, b), box in zip(ranges, boxes):
+        box = _fit(box, src_w)
+        if segs and _same(segs[-1]["box"], box):
+            segs[-1]["b"] = b
+        else:
+            segs.append({"a": a, "b": b, "box": box})
+    return {"fps": fps, "frames": ranges[-1][1] if ranges else 0, "w": src_w, "h": src_h, "segments": segs}

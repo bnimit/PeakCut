@@ -21,7 +21,43 @@ check("a clip where nothing changes is still cut, so the model gets more than on
 d2 = [0.0] * 30 + [40.0] + [0.0] * 5 + [40.0] + [0.0] * 60
 check("a stretch too short to see joins its neighbour",
       all(b - a >= framing.MIN_HOLD * 30 for a, b in framing.stretches(d2, 30)), framing.stretches(d2, 30))
-check("a very choppy clip is capped", len(framing.stretches([40.0] * 3000, 30)) <= framing.MAX_LOOKS)
+spiky = [0.0] * 3000
+for i in range(40, 3000, 40):
+    spiky[i] = 40.0                         # a real change every 40 frames: 74 of them, far more than the cap
+got = framing.stretches(spiky, 30)
+check("a very choppy clip is capped", len(got) <= framing.MAX_LOOKS, len(got))
+check("a capped clip is still covered end to end, with no gap or overlap",
+      got[0][0] == 0 and got[-1][1] == 3000 and all(p[1] == q[0] for p, q in zip(got, got[1:])), got)
+long_calm = framing.stretches([0.0] * (180 * 30), 30)
+check("a long calm clip is also capped, so a stretch there may be longer than MAX_HOLD",
+      len(long_calm) <= framing.MAX_LOOKS and long_calm[-1][1] == 180 * 30, len(long_calm))
+
+# turning the AI's boxes into a plan
+full = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+mid = {"x": 0.3, "y": 0.2, "w": 0.5, "h": 0.5}
+p = framing.build([(0, 60), (60, 120)], [mid, mid], 1920, 1080, 30)
+check("neighbouring stretches with the same answer become one", len(p["segments"]) == 1, p["segments"])
+p = framing.build([(0, 60), (60, 120)], [mid, None], 1920, 1080, 30)
+check("a stretch with no answer shows the whole frame", p["segments"][1]["box"] is None)
+check("the stretches still cover every frame", p["segments"][-1]["b"] == 120 and p["frames"] == 120)
+tiny = {"x": 0.4, "y": 0.4, "w": 0.04, "h": 0.04}
+check("a box too small to be a panel is dropped", framing.build([(0, 60)], [tiny], 1920, 1080, 30)["segments"][0]["box"] is None)
+check("a box over nearly the whole frame is nothing to zoom into", framing.build([(0, 60)], [full], 1920, 1080, 30)["segments"][0]["box"] is None)
+narrow = {"x": 0.1, "y": 0.1, "w": 0.25, "h": 0.4}
+got = framing.build([(0, 60)], [narrow], 1920, 1080, 30)["segments"][0]["box"]
+check("a box too small for the source is widened, not zoomed into", got and got["w"] > narrow["w"], got)
+check("the widened box still holds the panel",
+      got["x"] <= narrow["x"] and got["x"] + got["w"] >= narrow["x"] + narrow["w"]
+      and got["y"] <= narrow["y"] and got["y"] + got["h"] >= narrow["y"] + narrow["h"])
+check("a bigger source allows the full zoom",
+      framing.build([(0, 60)], [narrow], 3840, 2160, 30)["segments"][0]["box"]["w"] - narrow["w"] < 0.01)
+from studio import render   # noqa: E402
+check("nothing is enlarged past the sharp limit",
+      render.W / (got["w"] * 1920) <= render.SLACK + 1e-9, render.W / (got["w"] * 1920))
+edge = {"x": 0.85, "y": 0.0, "w": 0.15, "h": 0.3}
+got = framing.build([(0, 60)], [edge], 1920, 1080, 30)["segments"][0]["box"]
+check("a widened box at the edge stays inside the frame and holds the panel",
+      got and got["x"] >= 0 and got["x"] + got["w"] <= 1.0 + 1e-9 and got["x"] <= edge["x"], got)
 
 print(f"\n{len(fails)} FAILED: {fails}" if fails else "\nALL PASS")
 sys.exit(1 if fails else 0)
