@@ -234,10 +234,10 @@ with ctx.as_user(u.id):
         except ValueError as e:
             return str(e)
         return ""
-    check("a live creator cannot be set to it",
-          err(creators._clean, {"template": t["id"]}) == "That look is not for live recordings.", err(creators._clean, {"template": t["id"]}))
-    check("nor to the layout by name", err(creators._clean, {"layout": "menu"}) == "That look is not for live recordings.")
-    # a live creator on an account default of menu (the creator has no template of its own) still gets no menu clips
+    check("a streamer can be given the menu look, which their ordinary video clips use",
+          err(creators._clean, {"template": t["id"]}) == "" and err(creators._clean, {"layout": "menu"}) == "",
+          (err(creators._clean, {"template": t["id"]}), err(creators._clean, {"layout": "menu"})))
+    # a creator on an account default of menu (the creator has no template of its own) still gets no menu live clips
     from studio import live   # noqa: E402
     templates.set_default(t["id"])
     cr = creators.create({"name": "Streamer"})

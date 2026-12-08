@@ -456,9 +456,6 @@ def root(cid) -> Path:
     return _root() / cid
 
 
-LIVE_REFUSED = "That look is not for live recordings."
-
-
 def _clean(data: dict) -> dict:
     out = {}
     for k in DEFAULTS:
@@ -515,12 +512,6 @@ def _clean(data: dict) -> dict:
             v = str(v)[:12]
             if v and not templates.get(v):
                 raise ValueError("That style isn't there any more. Pick another one.")
-            if v and templates.get(v)["look"].get("layout") == "menu":
-                raise ValueError(LIVE_REFUSED)       # it asks the AI before the clip exists; live clips cannot wait for that
-        elif k == "layout":
-            v = str(v).strip()[:300]
-            if v == "menu":
-                raise ValueError(LIVE_REFUSED)
         else:
             v = str(v).strip()[:300]
         out[k] = v
