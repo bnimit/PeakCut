@@ -166,6 +166,12 @@ POST_TZ = env("PEAKCUT_POST_TZ", "").strip()
 POST_START = max(0, min(23, int(env("PEAKCUT_POST_START") or 9)))
 POST_END = max(POST_START + 1, min(24, int(env("PEAKCUT_POST_END") or 22)))
 
+# Ollama answers only as many questions at once as it has slots (OLLAMA_NUM_PARALLEL, 4 unless it was set otherwise).
+# On a live stream PeakCut waits for one of those slots itself, and only while enough time would still be left for
+# the answer (an answer from a model on this machine takes 20 to 35 seconds). Ordinary videos never wait for a slot.
+LOCAL_AI_SLOTS = max(1, int(env("PEAKCUT_LOCAL_AI_SLOTS") or env("OLLAMA_NUM_PARALLEL") or "4"))
+LOCAL_AI_ANSWER_SECS = float(env("PEAKCUT_LOCAL_AI_ANSWER_SECS", "35"))
+
 for d in (USERS_DIR, MODELS_DIR, TMP_DIR, FONTS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
