@@ -802,14 +802,15 @@ def _anthropic(model, prompt, schema, timeout=None, temperature=0.4, images=None
     content = [{"type": "image", "source": {"type": "base64", "media_type": typ, "data": base64.b64encode(raw).decode()}}
                for raw, typ in (images or [])] + [{"type": "text", "text": _wrapped(prompt, schema)}]
     body = {"model": model, "max_tokens": 8192, "messages": [{"role": "user", "content": content}]}
-    if model not in _no_temperature:
-        body["temperature"] = temperature
     head = {"x-api-key": key(), "anthropic-version": "2023-06-01"}
-    r = httpx.post(f"{base_url()}/messages", json=body, timeout=timeout or 180, headers=head)
-    if r.status_code in (400, 422) and "temperature" in r.text and "messages" in body:
+    # Each ask is sent as its own body rather than one that is changed in place, so what was asked the first time
+    # is still what it was after the second ask.
+    asking = model not in _no_temperature
+    sent = {**body, "temperature": temperature} if asking else body
+    r = httpx.post(f"{base_url()}/messages", json=sent, timeout=timeout or 180, headers=head)
+    if asking and r.status_code in (400, 422) and "temperature" in r.text:
         # This model does not take the setting. Remember that and ask again without it, rather than failing.
         _no_temperature.add(model)
-        body.pop("temperature", None)
         r = httpx.post(f"{base_url()}/messages", json=body, timeout=timeout or 180, headers=head)
     if r.status_code != 200:
         _fail(r, model)
