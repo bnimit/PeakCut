@@ -23,9 +23,10 @@ GAP = 4               # frames: two changes closer than this are one change
 MIN_BOX = 0.08        # a box narrower or shorter than this share of the frame is too small to be a panel
 MAX_BOX = 0.92        # a box wider or taller than this share of the frame is the whole picture, nothing to zoom into
 SAME = 0.04           # two boxes whose edges are all within this share of the frame are the same box
-SAME_CALM = 0.18      # across a boundary where the picture did not change, boxes this far apart are still the same
+SAME_CALM = 0.08      # across a boundary where the picture did not change, boxes this far apart are still the same
                       # box: the frames either side look alike, so two different answers are the AI guessing, not a
-                      # panel moving, and a framing change there would look like a mistake
+                      # panel moving, and a framing change there would look like a mistake. Kept small, because
+                      # where two answers are joined the framing has to hold both of them
 
 
 def _jumps(diffs) -> list:
@@ -121,28 +122,43 @@ def _fit(box, src_w, src_h):
     return {"x": x, "y": y, "w": w, "h": h}
 
 
+def _both(p, q, src_w, src_h):
+    """One box holding both of these, ready to use, or None if there is no such box worth showing. Joining two
+    stretches means one framing has to do for both, so it is the pair's own outline that is shown, never just the
+    first one's: whichever panel moved, neither is cut off."""
+    if p is None or q is None:
+        return None
+    x, y = min(p["x"], q["x"]), min(p["y"], q["y"])
+    r, d = max(p["x"] + p["w"], q["x"] + q["w"]), max(p["y"] + p["h"], q["y"] + q["h"])
+    return _fit({"x": x, "y": y, "w": r - x, "h": d - y}, src_w, src_h)
+
+
 def _same(p, q, near=SAME) -> bool:
     if p is None or q is None:
         return p is q
     return all(abs(p[k] - q[k]) < near for k in ("x", "y", "w", "h"))
 
 
-def build(ranges, boxes, src_w, src_h, fps, jumps=()) -> dict:
+def build(ranges, boxes, src_w, src_h, fps, jumps=None) -> dict:
     """The plan from what the AI saw: one box (or None) for each stretch in `ranges`. A box of None shows the
     whole frame, and so is any stretch the AI gave no box for. Neighbouring stretches with the same box become one.
     `jumps` is the frames where the picture really changed: a stretch that starts anywhere else is held to the
     stretch before it unless its box is far away, because the framing should not change on a frame that looks the
-    same as the one before it."""
+    same as the one before it. Left out, every stretch is taken to start on a real change. Where two stretches are
+    joined, the framing shown holds both their boxes, so a panel that did move is still not cut off."""
     boxes = list(boxes)[:len(ranges)]
     boxes += [None] * (len(ranges) - len(boxes))
-    jumps = set(jumps)
+    jumps = None if jumps is None else set(jumps)
     segs = []
     for (a, b), box in zip(ranges, boxes):
         box = _fit(box, src_w, src_h)
-        if segs and _same(segs[-1]["box"], box, SAME if a in jumps else SAME_CALM):
-            segs[-1]["b"] = b
-        else:
-            segs.append({"a": a, "b": b, "box": box})
+        last = segs[-1]["box"] if segs else None
+        if segs and _same(last, box, SAME if jumps is None or a in jumps else SAME_CALM):
+            held = last if last is None or _same(last, box) else _both(last, box, src_w, src_h)
+            if held is not None or last is None:              # one framing can hold both answers: one stretch
+                segs[-1]["b"], segs[-1]["box"] = b, held
+                continue
+        segs.append({"a": a, "b": b, "box": box})
     return {"fps": fps, "frames": ranges[-1][1] if ranges else 0, "w": src_w, "h": src_h, "segments": segs}
 
 

@@ -87,7 +87,7 @@ check("stretches the AI gave no box for show the whole frame and are still cover
 # guessing, not a panel moving, so the framing must not cut on it
 calm = framing.stretches([0.0] * (60 * 30), 30)
 jitter = [{"x": 0.30 + 0.005 * i, "y": 0.18, "w": 0.34 + 0.008 * i, "h": 0.5} for i in range(len(calm))]
-pc = framing.build(calm, jitter, 3840, 2160, 30)
+pc = framing.build(calm, jitter, 3840, 2160, 30, jumps=())      # nothing in this clip is a real change
 check("on a clip where the picture never changed, the framing does not jump about",
       len(pc["segments"]) == 1 and pc["segments"][0]["b"] == 60 * 30, pc["segments"])
 moved = framing.build([(0, 60), (60, 120)], [{"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.4},
@@ -96,6 +96,20 @@ check("where the picture really did change, the framing still follows it", len(m
 near = framing.build([(0, 60), (60, 120)], [{"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.4},
                                             {"x": 0.11, "y": 0.1, "w": 0.3, "h": 0.4}], 3840, 2160, 30, jumps=(60,))
 check("but a change that moves the box barely at all is still one stretch", len(near["segments"]) == 1, near["segments"])
+
+# a panel that slides on a calm boundary: joined or not, the framing must hold both answers, never only the first
+slid = framing.build([(0, 60), (60, 120)], [{"x": 0.05, "y": 0.1, "w": 0.3, "h": 0.4},
+                                            {"x": 0.22, "y": 0.1, "w": 0.3, "h": 0.4}], 3840, 2160, 30, jumps=())
+late = slid["segments"][-1]["box"]
+check("a panel that slid while the picture stayed calm is not framed on where it used to be",
+      late is None or (late["x"] <= 0.221 and late["x"] + late["w"] >= 0.519), slid["segments"])
+check("...and every answer's panel is inside the framing of its own stretch",
+      all(s["box"] is None or (s["box"]["x"] <= 0.051 and s["box"]["x"] + s["box"]["w"] >= 0.349)
+          for s in slid["segments"][:1]), slid["segments"])
+free = framing.build([(0, 60), (60, 120)], [{"x": 0.05, "y": 0.1, "w": 0.3, "h": 0.4},
+                                            {"x": 0.22, "y": 0.1, "w": 0.3, "h": 0.4}], 3840, 2160, 30)
+check("with nothing said about where the picture changed, a moved box is taken as a real change",
+      len(free["segments"]) == 2, free["segments"])
 
 tall = {"x": 0.4, "y": 0.1, "w": 0.1, "h": 0.8}
 check("a tall narrow box that has to grow into the whole picture is dropped",
