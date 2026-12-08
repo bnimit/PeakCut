@@ -860,7 +860,10 @@ class Session:
         c.update(id=f"clip{self.n:03d}", style=self.settings["style"], layout=self.settings["layout"],
                  captions=self.job["options"].get("captions", True), status="queued", version=0, made_at=time.time())
         if self.settings.get("look"):
-            c.update(look=self.settings["look"], template=self.settings.get("template", ""))
+            look = self.settings["look"]
+            if look.get("layout") == "menu":     # not for live: it asks the AI before the clip exists. Whole frame instead,
+                look = {**look, "layout": "blur"}  # however the look got here (account default, a template edited later)
+            c.update(look=look, template=self.settings.get("template", ""), layout=look["layout"])
         if self.job["options"].get("hook_text"):      # the person's own big text, in place of the AI's
             c["hook"] = self.job["options"]["hook_text"]
         if self.job["options"].get("end_card"):       # ...and their closing line at the end of every clip

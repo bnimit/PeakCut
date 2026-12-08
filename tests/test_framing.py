@@ -124,7 +124,7 @@ plan_tall = {"fps": 30, "frames": 60, "w": 640, "h": 360, "segments": [{"a": 0, 
 check("a box with a bit of the width gives the captions their place under the blurred fill",
       framing.cap_places(one_seg)[0][2] == 1504, framing.cap_places(one_seg))
 check("a tall box fills the screen, and the captions go where a filled screen puts them",
-      framing.cap_places(plan_tall)[0][2] == render.geometry(128, 324, "crop")[3]
+      framing.cap_places(plan_tall)[0][2] == 1380
       and f"crop={render.W}:{render.H}" in framing.graph(plan_tall), framing.cap_places(plan_tall))
 
 # the layout
@@ -164,6 +164,14 @@ try:
     made2 = render.render_clip(Path(vid), out, "menu2", {"start": 0, "end": 2, "hook": "hi", "look": templates.clean_look({"layout": "menu"})}, [], 1280, 720)
 finally:
     framing.plan = _real
+def boom(*a, **k):
+    raise RuntimeError("the AI fell over")
+framing.plan = boom
+try:
+    made3 = render.render_clip(Path(vid), out, "menu3", {"start": 0, "end": 2, "hook": "hi", "look": templates.clean_look({"layout": "menu"})}, [], 1280, 720)
+finally:
+    framing.plan = _real
+check("a plan that blows up still gives a full-frame clip", made3["layout"] == "blur" and (out / "menu3.mp4").stat().st_size > 10000, made3)
 check("with a plan the clip is made from it", made2["layout"] == "menu" and (out / "menu2.mp4").stat().st_size > 10000, made2)
 check("and it is the short's size, every frame kept",
       probe(out / "menu2.mp4", "width,height") == "1080,1920" and probe(out / "menu2.mp4", "nb_read_frames") == probe(out / "blur.mp4", "nb_read_frames"))
@@ -181,6 +189,19 @@ with ctx.as_user(u.id):
     check("a live creator cannot be set to it",
           err(creators._clean, {"template": t["id"]}) == "That look is not for live recordings.", err(creators._clean, {"template": t["id"]}))
     check("nor to the layout by name", err(creators._clean, {"layout": "menu"}) == "That look is not for live recordings.")
+    # a live creator on an account default of menu (the creator has no template of its own) still gets no menu clips
+    from studio import live   # noqa: E402
+    templates.set_default(t["id"])
+    cr = creators.create({"name": "Streamer"})
+    st = creators.settings_for(cr)
+    check("the account default really is the menu look here", st["look"]["layout"] == "menu", st["look"]["layout"])
+    ses = live.Session({"id": "j9", "dir": os.environ["PEAKCUT_DATA"], "ai": {}, "clips": [], "source": {"name": "x", "url": "https://www.twitch.tv/x"},
+                        "options": {}, "status": "live"}, cr)
+    clip = {"start": 0, "end": 10}
+    ses._add_clip(clip)
+    check("a live clip gets the full frame instead, whichever way the look got there",
+          clip["look"]["layout"] == "blur" and clip["layout"] == "blur", (clip.get("look") or {}).get("layout"))
+    templates.set_default("b-bounce")
     check("other looks are still fine", err(creators._clean, {"template": "b-bounce", "layout": "blur"}) == "")
 
 print(f"\n{len(fails)} FAILED: {fails}" if fails else "\nALL PASS")
