@@ -171,6 +171,15 @@ try:
     made3 = render.render_clip(Path(vid), out, "menu3", {"start": 0, "end": 2, "hook": "hi", "look": templates.clean_look({"layout": "menu"})}, [], 1280, 720)
 finally:
     framing.plan = _real
+asked = []
+framing.plan = lambda *a, **k: asked.append(1) or fake
+try:
+    made4 = render.render_clip(Path(vid), out, "menu4", {"start": 0, "end": 2, "hook": "hi", "look": templates.clean_look({"layout": "menu"})}, [], 1280, 720,
+                               extras={"live": True})
+finally:
+    framing.plan = _real
+check("a live clip is drawn as the full frame and the AI is never asked, even if its look says menu",
+      made4["layout"] == "blur" and not asked, (made4, asked))
 check("a plan that blows up still gives a full-frame clip", made3["layout"] == "blur" and (out / "menu3.mp4").stat().st_size > 10000, made3)
 check("with a plan the clip is made from it", made2["layout"] == "menu" and (out / "menu2.mp4").stat().st_size > 10000, made2)
 check("and it is the short's size, every frame kept",
@@ -201,6 +210,12 @@ with ctx.as_user(u.id):
     ses._add_clip(clip)
     check("a live clip gets the full frame instead, whichever way the look got there",
           clip["look"]["layout"] == "blur" and clip["layout"] == "blur", (clip.get("look") or {}).get("layout"))
+    # a queued live clip can get a menu look after it was stored (restyle picks the account default again); the render
+    # then still draws the full frame (made4 above), because jobs.py marks every live render as live
+    from studio import jobs   # noqa: E402
+    check("the look picked later for a live clip's creator is the menu look", templates.pick(None, cr)[1]["layout"] == "menu")
+    check("jobs.py marks a live clip's render as live", "if job.get(\"kind\") == \"live\"" in Path("studio/jobs.py").read_text(encoding="utf-8")
+          and '"live": True' in Path("studio/jobs.py").read_text(encoding="utf-8"))
     templates.set_default("b-bounce")
     check("other looks are still fine", err(creators._clean, {"template": "b-bounce", "layout": "blur"}) == "")
 
