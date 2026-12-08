@@ -177,7 +177,8 @@ LAYOUTS = {"blur": "Full frame + blurred fill", "zoom": "Zoomed in + blurred fil
            "left": "Fill the screen, keep the left side", "right": "Fill the screen, keep the right side",
            "fit": "Full frame on black", "split": "Split screen: left half on top, right half below (two people)",
            "gameplay": "Gameplay fills the screen, facecam in the corner",
-           "podcast": "Podcast split screen: two people one above the other, one full screen, switching with the camera"}
+           "podcast": "Podcast split screen: two people one above the other, one full screen, switching with the camera",
+           "menu": "Follow the menu: zoom in on the menu or panel that is open, whole frame when there is none"}
 _FILLS = ("crop", "left", "right", "gameplay")      # layouts where the picture covers the whole frame
 
 
@@ -212,7 +213,7 @@ def geometry(src_w, src_h, layout):
     """Where the video sits in the 1080x1920 frame, and where hook and captions go."""
     if src_h >= src_w and layout != "crop":
         layout = "crop"  # already vertical or square: nothing to gain from a blurred fill
-    if layout not in LAYOUTS:
+    if layout not in LAYOUTS or layout == "menu":      # "menu" is drawn from its own plan; without one it is the full frame
         layout = "blur"
     if layout in ("blur", "fit"):
         fg_h = min(H, int(round(W * src_h / src_w / 2)) * 2)
@@ -761,13 +762,15 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     out_dir.mkdir(parents=True, exist_ok=True)
     start, end = clip["start"], clip["end"]
     look = templates.clean_look(clip["look"]) if isinstance(clip.get("look"), dict) else templates.legacy(clip.get("style", "bounce"), clip.get("layout", "blur"))
+    if extras.get("live") and look["layout"] == "menu":    # whatever look a live clip ended up with: the full frame
+        look = {**look, "layout": "blur"}
     gs, crop = look.get("game_src"), ""
     if gs:                                # only this part of the video is shown (a zoomed-in stream, say)
         gx, gy = _even(src_w * gs["x"]) if gs["x"] else 0, _even(src_h * gs["y"]) if gs["y"] else 0
         gw, gh = min(_even(src_w * gs["w"]), src_w - gx), min(_even(src_h * gs["h"]), src_h - gy)
         crop = f"crop={gw}:{gh}:{gx}:{gy},"
     seen_w, seen_h = (gw, gh) if gs else (src_w, src_h)
-    want, podcast = look["layout"], None
+    want, podcast, menu = look["layout"], None, None
     if want == "podcast":                 # who is on screen, shot by shot (studio/split.py)
         try:
             podcast = split.plan(src, start, end, seen_w, seen_h, crop)
@@ -775,10 +778,20 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
             traceback.print_exc()
         if not podcast:
             want = "blur"
+    if want == "menu":                    # where the menu is, stretch by stretch (studio/framing.py)
+        from . import framing             # here, not at the top: framing itself uses this file
+        try:
+            menu = framing.plan(src, start, end, seen_w, seen_h, crop, title=clip.get("title") or "", hook=clip.get("hook") or "")
+        except Exception:  # noqa: BLE001 - the clip is still made, whole over a blurred fill
+            traceback.print_exc()
+        if not menu:
+            want = "blur"
     layout, fg_h, hook_y, cap_y = geometry(seen_w, seen_h, want)
     if podcast:
         layout, hook_y, cap_y = "podcast", 200, H // 2
-    cam = None if podcast else cam_plan(look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h)   # drawn on the style, else found
+    if menu:                              # the heading sits above the first stretch's picture; the captions follow each stretch
+        layout, hook_y = "menu", framing.hook_place(menu)
+    cam = None if podcast or menu else cam_plan(look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h)   # drawn on the style, else found
     # The gameplay layout: the webcam (found in pixels of the source, clip["facecam"]) in the top corner of the game,
     # and the heading just below it. With a style's own cam box, that box is used instead.
     face = clip.get("facecam") if layout == "gameplay" and not cam and not gs else None
@@ -789,6 +802,11 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
         cap_y = cam["seam"]
         hook_y = H - 380 if cam["by"] == 0 else 300
     places = split.cap_places(podcast) if podcast and look["cap"]["y"] is None else None
+    menu_graph = ""
+    if menu:
+        menu_graph = framing.graph(menu, crop)
+        if look["cap"]["y"] is None:
+            places = framing.cap_places(menu)
     if look["cap"]["y"] is not None:                     # the template puts the captions somewhere of its own
         cap_y = int(H * look["cap"]["y"] / 100)
     if look["hook"]["y"] is not None:
@@ -808,7 +826,7 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
         # The title and description are also written into the file itself, for any place that reads them from it.
         meta = {"title": clip.get("title") or "", "description": clip.get("description") or "", "comment": clip.get("description") or ""}
         got = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, look, cam, crop, face, info, extras, meta,
-                         picture=split.graph(podcast, crop) if podcast else "")
+                         picture=split.graph(podcast, crop) if podcast else menu_graph if menu else "")
         return dict(got, layout=layout)
     finally:
         shutil.rmtree(work, ignore_errors=True)

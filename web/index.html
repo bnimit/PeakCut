@@ -3608,7 +3608,7 @@ function drawAdd(variant) {
     </div></div>`}</form>`;
   drawAtt(); hqNote();
 }
-const LAYOUT_SHORT = {blur:"Blurred fill", zoom:"Zoomed in", crop:"Fill screen", left:"Keep left", right:"Keep right", fit:"Black bars", split:"Split screen", gameplay:"Gameplay + facecam", podcast:"Podcast split"};
+const LAYOUT_SHORT = {blur:"Blurred fill", zoom:"Zoomed in", crop:"Fill screen", left:"Keep left", right:"Keep right", fit:"Black bars", split:"Split screen", gameplay:"Gameplay + facecam", podcast:"Podcast split", menu:"Follow the menu"};
 /* The language spoken in the video picks which speech model writes the transcript. Languages other than English
    need their model downloaded once (Settings → Speech models). */
 const LANG_NATIVE = {ar:"العربية"};
@@ -5635,13 +5635,13 @@ function tplCtl() {
       <div class="tpe-sec"><h4>Size and letters</h4>${range("hook.size", "Size", 60, 160, h.size || 96, v => v < 85 ? "Small" : v < 115 ? "Medium" : "Large")}${toggle("hook.upper", "Capital letters", !!h.upper)}</div>
       <div class="tpe-sec"><h4>Place</h4>${place("hook.y", h.y)}</div>` : ""}`;
   } else {
-    const lay = Object.entries(S.tpl.layouts || {}).map(([k, l]) => tile("layout", k, `${tplPrev({...E.look, layout: k, cam: k === "podcast" ? null : E.look.cam, hook: {...E.look.hook, show: false}, cap: {...c, y: null}}, {mini: true})}<em>${esc(l)}</em>`, E.look.layout === k)).join("");
-    const pod = E.look.layout === "podcast";
+    const lay = Object.entries(S.tpl.layouts || {}).map(([k, l]) => tile("layout", k, `${tplPrev({...E.look, layout: k, cam: k === "podcast" || k === "menu" ? null : E.look.cam, hook: {...E.look.hook, show: false}, cap: {...c, y: null}}, {mini: true})}<em>${esc(l)}</em>`, E.look.layout === k)).join("");
+    const pod = E.look.layout === "podcast", men = E.look.layout === "menu";
     E.look.cam_style ||= {r: 0, bw: 0, bc: "FFFFFF"};
     const m = E.look.cam, at = (k, l, v) => `<button type="button" class="btn sm${m && JSON.stringify(m) === JSON.stringify(v) ? " primary" : ""}" data-act="tplcam" data-k="${k}">${l}</button>`;
     const pre = presets(LAYOUT_PRESETS, E.look, v => ({...E.look, ...v, hook: {...E.look.hook, show: false}}));
-    box.innerHTML = `${pre}<div class="tpe-sec"><h4>Video</h4><div class="tpe-lays">${lay}</div>${m && tplGeo(E.look).stack ? `<p class="tpe-note">The cam fills the full width, so the game fills the rest of the screen.</p>` : ""}${pod ? `<p class="tpe-note">For podcasts: two people on screen are shown one above the other, one person fills the screen. It switches by itself with the camera.</p>` : ""}</div>
-      ${pod ? "" : `<div class="tpe-sec"><h4>Streamer cam</h4>${m ? `<p class="tpe-note">Your streamer's camera goes in this box. Drag it to move it, pull its corner to resize it.</p>
+    box.innerHTML = `${pre}<div class="tpe-sec"><h4>Video</h4><div class="tpe-lays">${lay}</div>${m && tplGeo(E.look).stack ? `<p class="tpe-note">The cam fills the full width, so the game fills the rest of the screen.</p>` : ""}${pod ? `<p class="tpe-note">For podcasts: two people on screen are shown one above the other, one person fills the screen. It switches by itself with the camera.</p>` : ""}${men ? `<p class="tpe-note">Frames the clip on the menu or panel that is open, and moves with it. It needs the AI: with no AI set up, clips come out as the full frame instead. Live recordings always use the full frame.</p>` : ""}</div>
+      ${pod || men ? "" : `<div class="tpe-sec"><h4>Streamer cam</h4>${m ? `<p class="tpe-note">Your streamer's camera goes in this box. Drag it to move it, pull its corner to resize it.</p>
         <div class="tpe-cam">${at("top", "Top half", CAM_AT.top)}${at("bottom", "Bottom half", CAM_AT.bottom)}${at("corner", "Corner", CAM_AT.corner)}<span class="grow"></span><button type="button" class="btn sm ghost" data-act="tplcam" data-k="off">${ic("trash")}Remove</button></div>
         ${range("cam_style.r", "Rounded corners", 0, 50, E.look.cam_style.r, v => Number(v) >= 50 ? "Round" : Number(v) ? v + "%" : "None")}
         ${range("cam_style.bw", "Border", 0, 24, E.look.cam_style.bw, v => v ? v + " px" : "None")}
@@ -5662,7 +5662,7 @@ function tplSet(path, v) {
 document.addEventListener("click", e => {
   const b = e.target.closest("#tpectl [data-tf]"); if (!b || !S.tplEdit) return;
   const v = b.dataset.v, path = b.dataset.tf;
-  if (path === "layout" && v === "podcast") S.tplEdit.look.cam = null;
+  if (path === "layout" && (v === "podcast" || v === "menu")) S.tplEdit.look.cam = null;
   tplSet(path, path === "cap.per" ? Number(v) : v); tplCtl();
 });
 document.addEventListener("input", e => {
