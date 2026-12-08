@@ -121,9 +121,9 @@ check("a model that says nothing gives no plan", framing.plan(vid, 0, 3, 1280, 7
 said["out"] = lambda n: [{"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}] * n
 check("boxes that are all the whole picture give no plan", framing.plan(vid, 0, 3, 1280, 720) is None)
 check("a clip with no frames gives no plan", framing.plan(Path(os.environ["PEAKCUT_DATA"]) / "nope.mp4", 0, 3, 1280, 720) is None)
-check("this file does not need OpenCV", "cv2" not in open("studio/framing.py").read().replace("OpenCV", ""))
+check("this file does not need OpenCV", "cv2" not in sys.modules)
 check("a box with an enormous number is no box, and no error",
-      framing._fit({"x": 0.1, "y": 0, "w": 10 ** 400, "h": 0.5}, 1280) is None)
+      framing._fit({"x": 0.1, "y": 0, "w": 10 ** 400, "h": 0.5}, 1280, 720) is None)
 
 print("\nALL PASS" if not fails else f"\n{len(fails)} FAILED: {fails}")
 sys.exit(1 if fails else 0)

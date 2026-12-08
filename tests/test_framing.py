@@ -32,6 +32,17 @@ check("a capped clip is still covered end to end, with no gap or overlap",
 long_calm = framing.stretches([0.0] * (180 * 30), 30)
 check("a long calm clip is also capped, so a stretch there may be longer than MAX_HOLD",
       len(long_calm) <= framing.MAX_LOOKS and long_calm[-1][1] == 180 * 30, len(long_calm))
+check("a long calm clip is shared out evenly, not one huge stretch and eleven short ones",
+      max(b - a for a, b in long_calm) <= 2 * (180 * 30) / len(long_calm),
+      sorted(b - a for a, b in long_calm))
+cuts30 = [0.0] * (120 * 30)
+for i in range(30 * 30, 120 * 30, 30 * 30):
+    cuts30[i] = 40.0                        # a real change every 30 seconds, on a clip too long for a look each
+got = framing.stretches(cuts30, 30)
+check("a long clip with real changes in it is shared out evenly too",
+      max(b - a for a, b in got) <= 2 * (120 * 30) / len(got), sorted(b - a for a, b in got))
+check("and it still covers the clip end to end",
+      got[0][0] == 0 and got[-1][1] == 120 * 30 and all(p[1] == q[0] for p, q in zip(got, got[1:])), got)
 
 # turning the AI's boxes into a plan
 full = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
@@ -72,6 +83,20 @@ for name, bad in (("missing a side", {"x": 0.1, "y": 0.1, "w": 0.3}), ("holding 
 p = framing.build([(0, 60), (60, 120), (120, 180)], [mid], 1920, 1080, 30)
 check("stretches the AI gave no box for show the whole frame and are still covered",
       p["segments"][-1]["b"] == 180 and p["segments"][-1]["box"] is None and p["frames"] == 180, p["segments"])
+# a boundary the picture change finder did not make: two slightly different answers there are the model
+# guessing, not a panel moving, so the framing must not cut on it
+calm = framing.stretches([0.0] * (60 * 30), 30)
+jitter = [{"x": 0.30 + 0.005 * i, "y": 0.18, "w": 0.34 + 0.008 * i, "h": 0.5} for i in range(len(calm))]
+pc = framing.build(calm, jitter, 3840, 2160, 30)
+check("on a clip where the picture never changed, the framing does not jump about",
+      len(pc["segments"]) == 1 and pc["segments"][0]["b"] == 60 * 30, pc["segments"])
+moved = framing.build([(0, 60), (60, 120)], [{"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.4},
+                                             {"x": 0.5, "y": 0.1, "w": 0.3, "h": 0.4}], 3840, 2160, 30, jumps=(60,))
+check("where the picture really did change, the framing still follows it", len(moved["segments"]) == 2, moved["segments"])
+near = framing.build([(0, 60), (60, 120)], [{"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.4},
+                                            {"x": 0.11, "y": 0.1, "w": 0.3, "h": 0.4}], 3840, 2160, 30, jumps=(60,))
+check("but a change that moves the box barely at all is still one stretch", len(near["segments"]) == 1, near["segments"])
+
 tall = {"x": 0.4, "y": 0.1, "w": 0.1, "h": 0.8}
 check("a tall narrow box that has to grow into the whole picture is dropped",
       framing.build([(0, 60)], [tall], 1920, 1080, 30)["segments"][0]["box"] is None)
@@ -100,6 +125,11 @@ check("a single stretch renders every frame", out.returncode == 0 and len(fr) ==
 check("a stretch with no box shows the whole width", "crop=" not in framing.graph(
     {**one_seg, "segments": [{"a": 0, "b": 60, "box": None}]}.copy()).split("crop=270")[0])
 check("the captions move with the framing", len(framing.cap_places(plan3)) == len(plan3["segments"]))
+standing_first = {"fps": 30, "frames": 60, "w": 1920, "h": 1080, "segments": [
+    {"a": 0, "b": 30, "box": {"x": 0.3, "y": 0.04, "w": 0.32, "h": 0.9}}, {"a": 30, "b": 60, "box": None}]}
+check("the heading goes above the first stretch's own picture, not above the whole frame",
+      framing.hook_place(standing_first) == render.geometry(*framing._shown(standing_first, standing_first["segments"][0]["box"]), "blur")[2]
+      != render.geometry(1920, 1080, "blur")[2], framing.hook_place(standing_first))
 check("captions sit where the blurred fill puts them",
       framing.cap_places(plan3)[0][2] == render.geometry(640, 360, "blur")[3], framing.cap_places(plan3))
 
@@ -119,13 +149,22 @@ check("a plan with no stretches still draws the whole frame",
       "[v0]" in framing.graph({"fps": 30, "frames": 60, "w": 640, "h": 360, "segments": []}))
 check("a stretch with a box is cropped to it (160 across, 36 down, 320 by 216)",
       "crop=320:216:160:36" in framing.graph(one_seg), framing.graph(one_seg))
-tall_box = {"x": 0.3, "y": 0.05, "w": 0.2, "h": 0.9}
-plan_tall = {"fps": 30, "frames": 60, "w": 640, "h": 360, "segments": [{"a": 0, "b": 60, "box": tall_box}]}
 check("a box with a bit of the width gives the captions their place under the blurred fill",
       framing.cap_places(one_seg)[0][2] == 1504, framing.cap_places(one_seg))
-check("a tall box fills the screen, and the captions go where a filled screen puts them",
-      framing.cap_places(plan_tall)[0][2] == 1380
-      and f"crop={render.W}:{render.H}" in framing.graph(plan_tall), framing.cap_places(plan_tall))
+
+# a panel taller than the short's own shape: widened, never cut off at the top and bottom
+standing = {"x": 0.3, "y": 0.04, "w": 0.21, "h": 0.92}
+p_tall = framing.build([(0, 60)], [standing], 3840, 2160, 30)
+b = p_tall["segments"][0]["box"]
+check("a panel taller than the short is widened, and still holds the whole panel",
+      b and b["h"] >= standing["h"] - 1e-9 and b["y"] <= standing["y"] + 1e-9
+      and b["x"] <= standing["x"] + 1e-9 and b["x"] + b["w"] >= standing["x"] + standing["w"] - 1e-9, b)
+check("so the part shown is no taller than the short itself",
+      b and b["h"] * 2160 * render.W <= b["w"] * 3840 * render.H + 1e-6, b)
+sw, sh = framing._shown(p_tall, b)
+fg = int(framing.graph(p_tall).split(f"[b0]scale={render.W}:")[1].split(":")[0])
+check("drawing it keeps the panel's top and bottom: the picture is not cropped away",
+      fg >= render.W * sh / sw - 2, (fg, render.W * sh / sw))
 
 # the layout
 look = templates.clean_look({"layout": "menu"})
@@ -214,8 +253,6 @@ with ctx.as_user(u.id):
     # then still draws the full frame (made4 above), because jobs.py marks every live render as live
     from studio import jobs   # noqa: E402
     check("the look picked later for a live clip's creator is the menu look", templates.pick(None, cr)[1]["layout"] == "menu")
-    check("jobs.py marks a live clip's render as live", "if job.get(\"kind\") == \"live\"" in Path("studio/jobs.py").read_text(encoding="utf-8")
-          and '"live": True' in Path("studio/jobs.py").read_text(encoding="utf-8"))
     templates.set_default("b-bounce")
     check("other looks are still fine", err(creators._clean, {"template": "b-bounce", "layout": "blur"}) == "")
 

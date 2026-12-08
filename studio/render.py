@@ -789,8 +789,8 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     layout, fg_h, hook_y, cap_y = geometry(seen_w, seen_h, want)
     if podcast:
         layout, hook_y, cap_y = "podcast", 200, H // 2
-    if menu:                              # the heading sits where the full frame puts it; the captions follow each stretch
-        layout = "menu"
+    if menu:                              # the heading sits above the first stretch's picture; the captions follow each stretch
+        layout, hook_y = "menu", framing.hook_place(menu)
     cam = None if podcast or menu else cam_plan(look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h)   # drawn on the style, else found
     # The gameplay layout: the webcam (found in pixels of the source, clip["facecam"]) in the top corner of the game,
     # and the heading just below it. With a style's own cam box, that box is used instead.

@@ -23,6 +23,9 @@ GAP = 4               # frames: two changes closer than this are one change
 MIN_BOX = 0.08        # a box narrower or shorter than this share of the frame is too small to be a panel
 MAX_BOX = 0.92        # a box wider or taller than this share of the frame is the whole picture, nothing to zoom into
 SAME = 0.04           # two boxes whose edges are all within this share of the frame are the same box
+SAME_CALM = 0.18      # across a boundary where the picture did not change, boxes this far apart are still the same
+                      # box: the frames either side look alike, so two different answers are the AI guessing, not a
+                      # panel moving, and a framing change there would look like a mistake
 
 
 def _jumps(diffs) -> list:
@@ -38,40 +41,58 @@ def _jumps(diffs) -> list:
 
 
 def _join_shortest(parts) -> None:
-    """Join the shortest stretch to its longer neighbour."""
+    """Join the shortest stretch to its shorter neighbour, so the stretches stay about as long as each other.
+    Joining it to the longer one instead would make the long one longer still, and on a long clip one stretch
+    would end up swallowing most of it."""
     i = min(range(len(parts)), key=lambda k: parts[k][1] - parts[k][0])
     side = [k for k in (i - 1, i + 1) if 0 <= k < len(parts)]
-    k = max(side, key=lambda k: parts[k][1] - parts[k][0])
+    k = min(side, key=lambda k: parts[k][1] - parts[k][0])
     lo, hi = sorted((i, k))
     parts[lo:hi + 1] = [(parts[lo][0], parts[hi][1])]
 
 
-def stretches(diffs, fps) -> list:
+def _pieces(parts, longest, budget) -> list:
+    """How many pieces each stretch is cut into: as many as MAX_HOLD asks for, and when that is more looks than one
+    clip is allowed, the looks are shared out by length instead, so no piece comes out much longer than another."""
+    want = [-(-(b - a) // longest) for a, b in parts]
+    if sum(want) <= budget:
+        return want
+    out = [1] * len(parts)
+    while sum(out) < budget:                    # give the next look to whichever stretch has the longest pieces
+        can = [k for k in range(len(parts)) if out[k] < want[k]]
+        if not can:
+            break
+        k = max(can, key=lambda k: (parts[k][1] - parts[k][0]) / out[k])
+        out[k] += 1
+    return out
+
+
+def stretches(diffs, fps, jumps=None) -> list:
     """The clip as stretches [(first frame, end frame)], the end not included, covering every frame. A stretch
     starts where the picture changes, and a calm one longer than MAX_HOLD seconds is cut into equal pieces. A clip
-    with more than MAX_LOOKS stretches (very choppy, or simply long) has its shortest ones joined to a neighbour."""
+    with more than MAX_LOOKS stretches (very choppy, or simply long) has its shortest ones joined to a neighbour,
+    and the looks left over are shared out by length, so no stretch comes out much longer than the rest."""
     total = len(diffs)
     if total == 0:
         return []
-    edges = [0, *_jumps(diffs), total]
+    edges = [0, *(list(jumps) if jumps is not None else _jumps(diffs)), total]
     parts = list(zip(edges, edges[1:]))
     while len(parts) > 1 and min(b - a for a, b in parts) < MIN_HOLD * fps:     # too brief to look at
         _join_shortest(parts)
+    while len(parts) > MAX_LOOKS:           # too many changes to look at them all: the shortest ones join a neighbour
+        _join_shortest(parts)
     longest = max(1, int(MAX_HOLD * fps))
     cut = []
-    for a, b in parts:                      # a long calm stretch is cut into equal pieces
-        n = -(-(b - a) // longest)
+    for (a, b), n in zip(parts, _pieces(parts, longest, MAX_LOOKS)):     # a long calm stretch is cut into equal pieces
         cut += [(a + (b - a) * k // n, a + (b - a) * (k + 1) // n) for k in range(n)]
-    parts = cut
-    while len(parts) > MAX_LOOKS:           # too many stretches: the shortest ones join their neighbours
-        _join_shortest(parts)
-    return parts
+    return cut
 
 
-def _fit(box, src_w):
+def _fit(box, src_w, src_h):
     """The box the AI pointed at, made fit to use: None if it is too small to be a panel or is the whole picture.
     A box the source is too small to show sharply is widened about its own middle (and kept inside the frame, as is any box), so
-    it still holds the panel and nothing is enlarged past render.SLACK."""
+    it still holds the panel and nothing is enlarged past render.SLACK. A box taller than the short's own shape is
+    widened the same way, so the panel's top and bottom are never cut off to make it fit."""
     if not box:
         return None
     try:
@@ -82,6 +103,13 @@ def _fit(box, src_w):
         return None
     if w < MIN_BOX or h < MIN_BOX or w > MAX_BOX or h > MAX_BOX:
         return None
+    wide = h * src_h * render.W / render.H / src_w        # how wide a box this tall has to be to have the short's shape
+    if wide > w:                                          # taller than the short itself: widen it, so its top and
+        cx = x + w / 2                                    # bottom are never cut off to make it fit
+        w = min(1.0, wide)
+        if w > MAX_BOX:                                   # it ends up the whole width: nothing to zoom into
+            return None
+        x = cx - w / 2
     if render.W / (w * src_w) > render.SLACK:                  # enlarged too much: take in more of the picture
         grow = render.W / (render.SLACK * src_w) / w
         cx, cy = x + w / 2, y + h / 2
@@ -93,21 +121,25 @@ def _fit(box, src_w):
     return {"x": x, "y": y, "w": w, "h": h}
 
 
-def _same(p, q) -> bool:
+def _same(p, q, near=SAME) -> bool:
     if p is None or q is None:
         return p is q
-    return all(abs(p[k] - q[k]) < SAME for k in ("x", "y", "w", "h"))
+    return all(abs(p[k] - q[k]) < near for k in ("x", "y", "w", "h"))
 
 
-def build(ranges, boxes, src_w, src_h, fps) -> dict:
+def build(ranges, boxes, src_w, src_h, fps, jumps=()) -> dict:
     """The plan from what the AI saw: one box (or None) for each stretch in `ranges`. A box of None shows the
-    whole frame, and so is any stretch the AI gave no box for. Neighbouring stretches with the same box become one."""
+    whole frame, and so is any stretch the AI gave no box for. Neighbouring stretches with the same box become one.
+    `jumps` is the frames where the picture really changed: a stretch that starts anywhere else is held to the
+    stretch before it unless its box is far away, because the framing should not change on a frame that looks the
+    same as the one before it."""
     boxes = list(boxes)[:len(ranges)]
     boxes += [None] * (len(ranges) - len(boxes))
+    jumps = set(jumps)
     segs = []
     for (a, b), box in zip(ranges, boxes):
-        box = _fit(box, src_w)
-        if segs and _same(segs[-1]["box"], box):
+        box = _fit(box, src_w, src_h)
+        if segs and _same(segs[-1]["box"], box, SAME if a in jumps else SAME_CALM):
             segs[-1]["b"] = b
         else:
             segs.append({"a": a, "b": b, "box": box})
@@ -115,6 +147,7 @@ def build(ranges, boxes, src_w, src_h, fps) -> dict:
 
 
 LOOK_W = 1024         # pixels: the widest picture shown to the AI (a smaller source is shown as it is)
+FRAMES_WAIT = 300     # seconds to wait for the tiny grey copies of the clip before giving up on this step
 
 
 def _gray_frames(src, start, dur, prefilter, fps, nice):
@@ -128,12 +161,13 @@ def _gray_frames(src, start, dur, prefilter, fps, nice):
            "-vf", f"{prefilter}fps={fps},scale=64:36:flags=area,format=gray", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
     try:
-        raw = p.stdout.read()
+        raw = p.communicate(timeout=FRAMES_WAIT)[0]     # a deadline, so a stuck ffmpeg cannot hold up the whole queue
+    except subprocess.TimeoutExpired:
+        raw = b""
     finally:
-        p.stdout.close()
         if p.poll() is None:
             p.kill()
-        p.wait()
+            p.communicate()
     size = 64 * 36
     return [np.frombuffer(raw[i:i + size], np.uint8).astype(np.int16) for i in range(0, len(raw) - size + 1, size)]
 
@@ -166,16 +200,17 @@ def plan(src, start, end, src_w, src_h, prefilter="", title="", hook="", nice=()
         if not frames:
             return None
         diffs = [0.0] + [float(abs(b - a).mean()) for a, b in zip(frames, frames[1:])]
-        ranges = stretches(diffs, fps)
+        jumps = _jumps(diffs)
+        ranges = stretches(diffs, fps, jumps)
         pictures = [_picture(src, start, (a + b) // 2, prefilter, fps, nice) for a, b in ranges]
         if not all(pictures):
             return None
         boxes = brain.look_for_panels(pictures, title=title, hook=hook)
+        if not any(_fit(b, src_w, src_h) for b in boxes):
+            return None
+        return build(ranges, boxes, src_w, src_h, fps, jumps)
     except Exception:  # noqa: BLE001 - a clip is made with or without this step
         return None
-    if not any(_fit(b, src_w) for b in boxes):
-        return None
-    return build(ranges, boxes, src_w, src_h, fps)
 
 
 def _px(p, box):
@@ -208,7 +243,7 @@ def graph(p, prefilter="") -> str:
             x, y, w, h = _px(p, s["box"])
             cut += f",crop={w}:{h}:{x}:{y}"
         sw, sh = _shown(p, s["box"])
-        fg = min(render.H, max(2, int(round(render.W * sh / sw / 2)) * 2))
+        fg = min(render.H, max(2, int(render.W * sh / sw) // 2 * 2))      # never more than the picture itself holds
         out.append(f"{cut},split=2[a{i}][b{i}]")
         out.append(f"[a{i}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,"
                    f"scale={render.W}:{render.H},eq=brightness=-0.14:saturation=1.15[bg{i}]")
@@ -218,6 +253,13 @@ def graph(p, prefilter="") -> str:
         out.append("".join(f"[p{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v0]")
         return ";".join(out) + ";"
     return ";".join(out).replace("[p0]", "[v0]") + ";"
+
+
+def hook_place(p) -> int:
+    """Where the heading goes: in the blurred band above the first stretch's picture, so it never lands on the
+    panel. The heading is only on screen at the start of the clip, so the first stretch is the one that matters."""
+    first = p["segments"][0]["box"] if p["segments"] else None
+    return render.geometry(*_shown(p, first), "blur")[2]
 
 
 def cap_places(p) -> list:
