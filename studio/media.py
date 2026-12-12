@@ -349,7 +349,47 @@ def download(url: str, job_dir: Path, height=720) -> Path:
                    "outtmpl": str(job_dir / "source.%(ext)s"), **x}) as ydl:
             ydl.download([url])
     _yt(url, work)
-    return _biggest(job_dir, "source")
+    return _whole_or_gone(_biggest(job_dir, "source"), job_dir, "source")
+
+
+# Sometimes a download comes back with sound for the whole video and picture for only the start of it: on
+# 12 December 2026 a 13.5 minute video arrived with 47 seconds of picture. Nothing looked wrong until the clips
+# were made, and then four failed with a puzzling ffmpeg error about a cover picture and one was marked done with
+# a picture that froze halfway. Fetched again, the same video came down whole. So a download is checked here:
+# a picture that stops well before the sound is thrown away and reported as a failed download, and the job
+# fetches it again the way it does after any failed download (and, failing that, fetches just the clips).
+SHORT_BY = 5.0          # seconds the picture may stop before the sound: files often end a moment apart
+SHORT_SHARE = 0.03      # or this share of the video, if that is more
+
+
+def short_picture(path: Path) -> str:
+    """Why this file's picture stops well before its sound, in plain words, or "" when it does not (or when the
+    file can't be read: the other checks say what is wrong with that)."""
+    try:
+        out = run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", str(path)])
+        streams = json.loads(out).get("streams") or []
+    except Exception:  # noqa: BLE001
+        return ""
+    def longest(kind):
+        found = [float(s["duration"]) for s in streams
+                 if s.get("codec_type") == kind and str(s.get("duration", "")).replace(".", "", 1).isdigit()]
+        return max(found) if found else 0.0
+    picture, sound = longest("video"), longest("audio")
+    if not picture or not sound or sound - picture <= max(SHORT_BY, sound * SHORT_SHARE):
+        return ""
+    return (f"The video came down with its picture cut short: {picture:.0f} seconds of picture "
+            f"and {sound:.0f} seconds of sound.")
+
+
+def _whole_or_gone(path: Path, folder: Path, stem: str) -> Path:
+    """The downloaded file, or, when its picture stops early, nothing: it is deleted (so the next try downloads
+    afresh instead of finding it already there) and the download is reported as failed."""
+    why = short_picture(path)
+    if why:
+        for p in folder.glob(stem + ".*"):
+            p.unlink(missing_ok=True)
+        raise RuntimeError(why)
+    return path
 
 
 def _hls_playlist(url: str, height: int) -> tuple:
@@ -488,7 +528,7 @@ def download_section(url: str, out_dir: Path, stem: str, start: float, end: floa
     if m3u8:
         piece = _fetch_hls_part(m3u8, headers, out_dir, stem, start, end, exact)
         if piece is not None:
-            return piece
+            return _whole_or_gone(piece, out_dir, stem)
     from yt_dlp.utils import download_range_func
     opts = {"format": _video_format(height), "merge_output_format": "mp4", "outtmpl": str(out_dir / (stem + ".%(ext)s")),
             "download_ranges": download_range_func(None, [(max(0.0, start), end)])}
@@ -499,7 +539,7 @@ def download_section(url: str, out_dir: Path, stem: str, start: float, end: floa
         with _ydl({**opts, **x}) as ydl:
             ydl.download([url])
     _yt(url, work)
-    return _biggest(out_dir, stem)
+    return _whole_or_gone(_biggest(out_dir, stem), out_dir, stem)
 
 
 def find_offset(full: np.ndarray, part: np.ndarray, expected: float, search=20.0) -> float:
