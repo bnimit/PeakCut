@@ -438,12 +438,12 @@ def require_ai():
             raise ValueError(f"The AI isn't working, so nothing was started. {ai.explain(e) or ai.problem['text']}") from e
 
 
-SEARCHED_FOR = """- Worth most of all: a moment that answers something a player would type into a search box. For this game
+SEARCHED_FOR = """- {rank}: a moment that answers something a player would type into a search box. For this game
   people look up {what}. A clip that shows one of those being done beats a louder moment that answers
   nothing, so pick it when it is there, and write the title as the answer, not as a tease.
 {stuck}"""
 
-SEARCHED_GENERAL = """- Worth most of all: a moment that answers something a player would type into a search box: how to get
+SEARCHED_GENERAL = """- {rank}: a moment that answers something a player would type into a search box: how to get
   something, where to find something, or how to get out of something that has gone wrong. A clip like that
   beats a louder moment that answers nothing, so pick it when it is there, and write the title as the
   answer, not as a tease.
@@ -469,14 +469,43 @@ STUCK = """- Best of those by far: the player is stuck, has lost something, or h
 """
 
 
+# For GTA 6 a how-to clip is not what travels. By 12 December 2026 our GTA 6 shorts were mostly how-to and
+# where-to ("where to sell stolen cars", "how to lose the cops") and most had 0 to 20 views, while our World of
+# Warcraft how-to shorts, which few others make, had a typical 55. GTA 6 guides are made by channels with
+# hundreds of thousands of subscribers, so a small channel's guide is never found. What does travel there is
+# "what happens if you...": one GTA 6 short ("This Is What Happens When You Swim Too Far Into the Ocean in GTA 6",
+# a dog swims out and rescues you) had 20 million views, about 200 times what the same channel's other shorts
+# usually get, with the same subscribers and the same title pattern on another short getting 98 thousand.
+# The difference was the moment: a question anyone wants answered, an answer the game shows on screen, and a
+# surprise at the end. So for the games listed here those moments come first, and a how-to comes second.
+# Only GTA 6 is listed: our World of Warcraft how-to shorts already do well, so they are left as they are.
+CURIOUS_GAMES = {"Grand Theft Auto VI"}
+
+CURIOSITY = """- Worth most of all for this game: a "what happens if you..." moment. The player tries something just to
+  see what the game does (swims too far out, follows someone, ignores a rule, pushes something as far as it
+  goes, does the thing nobody tries) and the game answers on screen with something surprising, funny or
+  oddly caring. Anyone can want to know the answer without knowing the game, and they have to watch to
+  the end to see it, which is what makes these travel. Pick one whenever it is there, even if it is quieter
+  than other moments, and score it high when the answer is a real surprise.
+- The clip runs from the try to the game's answer and the first reaction to it. The answer must be on
+  screen inside the clip, never cut off.
+- For one of these the title asks the question ("What happens if you swim too far out in GTA 6") and the
+  hook sets up the try ("Never swim this far out"). Neither gives the answer: saying what turns up out
+  there is the mistake, because the answer is the reason to watch. Name the game in the title."""
+
+
 def _game_rules(game):
     """The extra rules for a known game, or nothing."""
     if not game:
         return ""
     tags = ", ".join(games.tags_of(game)) or "the game's own tags"
     what = games.looked_up(game)
-    searches = (SEARCHED_FOR.format(what="; ".join(what), stuck=STUCK) if what
-                else SEARCHED_GENERAL.format(stuck=STUCK)).rstrip()
+    curious = games.name_of(game) in CURIOUS_GAMES
+    rank = "Next best" if curious else "Worth most of all"
+    searches = (SEARCHED_FOR.format(rank=rank, what="; ".join(what), stuck=STUCK) if what
+                else SEARCHED_GENERAL.format(rank=rank, stuck=STUCK)).rstrip()
+    if curious:
+        searches = CURIOSITY + "\n" + searches
     # The creator types the game in themselves, so it is treated like any other text from outside.
     return GAME_RULES.format(game=_safe(games.name_of(game) or str(game), 40), tags=tags, searches=searches)
 

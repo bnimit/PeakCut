@@ -196,6 +196,27 @@ check("the added rules leave no empty gap", "\n\n-" in gta, False)
 check("no placeholder is left unfilled in any game's rules",
       [g for g in ("gta 6", "Elden Ring", "World of Warcraft") if "{" in brain._game_rules(g)], [])
 
+# ---- GTA 6 only: "what happens if you..." comes before how-to (12 Dec 2026)
+#
+# Our GTA 6 how-to shorts mostly sat at 0 to 20 views while a "what happens if you swim too far out" short
+# elsewhere reached 20 million. World of Warcraft how-to shorts already do well, so only GTA 6 changes.
+gta = brain._game_rules("gta 6")
+check("GTA 6 is told to look for what-happens-if moments", "what happens if you..." in gta, True)
+check("and they come before the how-to searches",
+      gta.index("what happens if you...") < gta.index("type into a search box"), True)
+check("so the how-to searches are no longer called the best for GTA 6", "Worth most of all:" in gta, False)
+check("GTA 6 still gets its how-to searches, second", "Next best: a moment that answers" in gta, True)
+check("the curiosity title holds the answer back", "Neither gives the answer" in gta, True)
+for g in ("World of Warcraft", "Gears of War: E-Day", "Elden Ring", "gta 5"):
+    r = brain._game_rules(g)
+    check(f"{g}: is left as it was, with no what-happens-if rule", "what happens if you..." in r, False)
+    check(f"{g}: still ranks the search answer first", "Worth most of all: a moment that answers" in r, True)
+check("the new rule leaves no empty gap", "\n\n-" in gta, False)
+check("and no placeholder unfilled", "{" in gta, False)
+# The curiosity rule shows a hook too: it must obey the five word limit like the others.
+curious_hooks = [e for e in re.findall(r'"([^"]+)"', brain.CURIOSITY) if not e.lower().startswith("what happens")]
+check("the curiosity rule's example hook is five words or fewer", [e for e in curious_hooks if len(e.split()) > 5], [])
+
 # The big text at the top of the clip was handing over the payoff, so there was nothing left to watch for.
 # Every video gets this rule, whether or not we know the game, so it has to be in the plain rules.
 plain = brain._rules(15, 60, "nothing was said")
